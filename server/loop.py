@@ -295,6 +295,46 @@ def _trim_tools(tools, message, cap=14):
     scored.sort(key=lambda x: -x[0])
     return [t for s, t in scored[:cap] if s > 0] or [t for s, t in scored[:8]]
 
+def _context_excerpt(context_text, message, budget_chars=6000):
+    """Relevant slice of the briefing for one turn (2026-12-31 speed fix).
+
+    The full ARDEN_CONTEXT.md is ~75k chars (~19k tokens) — sending it
+    whole into an 8192-ctx antevil slot made every 32b turn prefill
+    far past its window (minutes on CPU, identity/rules truncated
+    away). Instead: split the briefing into markdown sections, score
+    by word overlap with the message plus a recency bonus (later
+    sections are newer), and pack the best sections, in original
+    order, into budget_chars. The full briefing stays on disk and
+    searchable via memory/workspace tools; nothing is deleted."""
+    text = (context_text or "").strip()
+    if len(text) <= budget_chars:
+        return text
+    parts = re.split(r"(?m)(?=^#{1,3} )", text)
+    sections = [p.strip() for p in parts if p.strip()]
+    if not sections:
+        return text[:budget_chars]
+    words = {w for w in re.findall(r"[a-z]{3,}", (message or "").lower())}
+    scored = []
+    for i, sec in enumerate(sections):
+        low = sec.lower()
+        score = sum(3 for w in words if w in low) + i / max(1, len(sections))
+        # Standing rules / identity-ish sections always ride along.
+        if any(k in low[:120] for k in ("standing rules", "who you are", "identity")):
+            score += 50
+        scored.append((score, i, sec))
+    scored.sort(key=lambda x: -x[0])
+    picked, used = [], 0
+    for _score, i, sec in scored:
+        chunk = sec if len(sec) <= budget_chars else sec[:budget_chars]
+        if used + len(chunk) > budget_chars and picked:
+            continue
+        picked.append((i, chunk))
+        used += len(chunk)
+        if used >= budget_chars:
+            break
+    picked.sort()
+    return "\n\n".join(chunk for _i, chunk in picked)
+
 class AgentLoop:
     def __init__(
         self,
@@ -548,6 +588,7 @@ class AgentLoop:
         """Execute one tool call. Returns ("ok", result_dict),
         ("end", denial_dict) when the turn must end (deny/timeout),
         or ("cancel", None) when the turn was cancelled."""
+        emit({"type": "tool_call", "tool": call.tool_name})
         emit({"type": "status", "text": f"running tool: {call.tool_name}"})
         # .hum classification: approval-gated tools are .san and are
         # NEVER executed on first attempt — the guard refuses, then
@@ -674,6 +715,25 @@ class AgentLoop:
         if model_key == "7b":
             _id = _identity_block("2.10.0", True, model_name)
             system_prompt = _id + "\n\n" + SYSTEM_PROMPT[:2500] + "\n\n" + _id
+        elif model_key == "32b":
+            # Speed fix (2026-12-31): never send the whole ~75k-char
+            # briefing + all tool schemas into an 8192-ctx slot.
+            # Identity first and last, full rules, relevant briefing
+            # excerpt only. Full briefing remains searchable on disk.
+            _id = _identity_block("2.10.0", True, model_name)
+            _excerpt = _context_excerpt(self.context_text, message)
+            system_prompt = (
+                _id + "\n\n" + SYSTEM_PROMPT
+                + ("\n\n## CONTEXT BRIEFING (relevant excerpt; full "
+                   "briefing is on disk — search it with memory/"
+                   "workspace tools before claiming history)\n"
+                   + _excerpt if _excerpt else "")
+                + "\n\n" + _id
+            )
+        elif model_key == "cloud":
+            # Cloud turns never carry the briefing (see below).
+            _id = _identity_block("2.10.0", True, model_name)
+            system_prompt = _id + "\n\n" + SYSTEM_PROMPT[:2500]
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": message},
@@ -683,6 +743,8 @@ class AgentLoop:
             tools = _trim_tools(tools, message)
             if _is_pure_chat(message):
                 tools = []
+        elif model_key == "32b":
+            tools = _trim_tools(tools, message, cap=32)
         # Cloud turn (v2.4, chain v2.8): reasoning-only, no tools. The
         # chain sends a trimmed prompt, never the briefing. Any chain
         # failure — no provider configured, over budget, 429, API
