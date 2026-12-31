@@ -51,9 +51,9 @@
   }
 
   /* ---- character position / pose state machine ---- */
-  var HOME_X = 17, DESK_X = 60, FLOOR_Y = 44; /* feet row, sprite 14w x 24h */
+  var HOME_X = 17, DESK_X = 58, FLOOR_Y = 44; /* feet row, sprite 14w x 24h */
   var x = HOME_X, mode = 'home'; /* home | walk-desk | desk | walk-home */
-  var walkPhase = 0, frame = 0;
+  var walkPhase = 0, frame = 0, lastT = 0;
 
   function syncMode() {
     if (working() && (mode === 'home' || mode === 'walk-home')) mode = 'walk-desk';
@@ -172,70 +172,77 @@
   }
 
   /* ================= Arden sprite =================
-     Front-facing 14x24. pose: 'sit-coffee' | 'walk' | 'sit-type' |
-     'sit-look' (approval/listening/speaking). phase animates limbs. */
-  function arden(cx, feetY, pose, phase, t) {
+     Side profile 14x24, facing dir (+1 right / -1 left): at the desk she
+     faces the monitor, at home she faces her table, walking she faces her
+     direction of travel — never the viewer. pose: 'sit-coffee' | 'walk' |
+     'sit-type' | 'sit-look' (approval/listening/speaking). */
+  function arden(cx, feetY, pose, phase, t, dir) {
     var x0 = Math.round(cx) - 7, y0 = feetY - 24;
-    var bob = (pose === 'walk' && phase % 2 === 0) ? -1 : 0;
-    y0 += bob;
-    /* hair back + bun */
-    r(x0 + 4, y0, 6, 3, C.hair); r(x0 + 5, y0 - 1, 4, 1, C.hairS);
-    px(x0 + 9, y0 + 1, C.gold);                                   /* hair pin */
-    r(x0 + 3, y0 + 2, 8, 6, C.hair);
-    r(x0 + 3, y0 + 8, 2, 7, C.hairS); r(x0 + 9, y0 + 8, 2, 7, C.hairS); /* side locks */
-    /* face */
-    r(x0 + 5, y0 + 3, 4, 5, C.skin);
+    /* No vertical bob/float in any pose (Zach: portrait must not move
+       up/down). Walk reads from leg/arm swing only; y0 stays fixed. */
+    /* u = column in facing direction (0 = behind her, 13 = in front) */
+    function rr(u, y, w, h, c) { r(dir > 0 ? x0 + u : x0 + 14 - u - w, y, w, h, c); }
+    function pp(u, y, c) { rr(u, y, 1, 1, c); }
+    /* hair: bun + back mass + long back lock (behind her) */
+    rr(2, y0, 3, 2, C.hairS); pp(1, y0 + 1, C.hairS);
+    pp(2, y0 + 1, C.gold);                                        /* hair pin */
+    rr(2, y0 + 1, 7, 7, C.hair);
+    rr(2, y0 + 8, 3, 8, C.hairS);                                 /* back lock */
+    /* face in profile, looking toward u+ (monitor / table) */
+    rr(7, y0 + 3, 4, 5, C.skin);
+    pp(11, y0 + 6, C.skin);                                       /* nose */
+    rr(8, y0 + 8, 3, 1, C.skin);                                  /* jaw */
+    rr(3, y0 + 2, 7, 2, C.hair); pp(9, y0 + 4, C.hair);           /* top + fringe */
     var blink = (Math.floor(t / 2600) % 4 === 3) && (t % 2600) < 160;
-    if (blink) { px(x0 + 5, y0 + 5, C.skinS); px(x0 + 8, y0 + 5, C.skinS); }
-    else { px(x0 + 5, y0 + 5, '#33415e'); px(x0 + 8, y0 + 5, '#33415e'); }
-    px(x0 + 6, y0 + 7, '#c97b84');                                /* mouth */
-    px(x0 + 4, y0 + 6, '#e8b7a8'); px(x0 + 9, y0 + 6, '#e8b7a8'); /* cheeks */
+    pp(9, y0 + 5, blink ? C.skinS : '#33415e');                   /* one eye */
+    pp(10, y0 + 7, '#c97b84');                                    /* mouth */
+    pp(8, y0 + 6, '#e8b7a8');                                     /* cheek */
     /* torso / dress */
-    r(x0 + 4, y0 + 8, 6, 7, C.dress);
-    r(x0 + 4, y0 + 8, 6, 1, C.dressL);
-    px(x0 + 6, y0 + 9, C.gold); px(x0 + 7, y0 + 9, C.gold);       /* brooch */
-    r(x0 + 4, y0 + 14, 6, 1, C.gold);                             /* belt */
+    rr(4, y0 + 8, 6, 7, C.dress);
+    rr(4, y0 + 8, 6, 1, C.dressL);
+    rr(4, y0 + 9, 1, 5, C.dressD);                                /* back shading */
+    pp(9, y0 + 9, C.gold);                                        /* brooch */
+    rr(4, y0 + 14, 6, 1, C.gold);                                 /* belt */
     var sitting = pose !== 'walk';
     if (sitting) {
-      r(x0 + 2, y0 + 15, 10, 3, C.dressD);                        /* skirt over lap */
-      r(x0 + 2, y0 + 18, 4, 2, C.dressD); r(x0 + 8, y0 + 18, 4, 2, C.dressD); /* thighs */
-      r(x0 + 3, y0 + 20, 2, 3, C.skinS); r(x0 + 9, y0 + 20, 2, 3, C.skinS);   /* shins */
-      r(x0 + 2, y0 + 23, 4, 1, C.boot); r(x0 + 8, y0 + 23, 4, 1, C.boot);
+      /* lap/thighs extend forward toward desk/table, shins drop, toes fwd */
+      rr(8, y0 + 19, 2, 4, C.skinS); rr(8, y0 + 23, 4, 1, C.boot);   /* far leg */
+      rr(3, y0 + 15, 10, 3, C.dressD);                               /* skirt over lap */
+      rr(11, y0 + 15, 2, 3, C.dress);                                /* skirt front */
+      rr(10, y0 + 19, 2, 4, C.skin); rr(10, y0 + 23, 4, 1, C.boot);  /* near leg */
     } else {
-      r(x0 + 3, y0 + 15, 8, 3, C.dressD);                         /* skirt */
+      rr(3, y0 + 15, 8, 3, C.dressD);                                /* skirt */
       var swing = phase % 2 === 0 ? 1 : -1;
-      r(x0 + 4 + swing, y0 + 18, 2, 5, C.skinS);
-      r(x0 + 8 - swing, y0 + 18, 2, 5, C.skinS);
-      r(x0 + 3 + swing, y0 + 23, 3, 1, C.boot);
-      r(x0 + 8 - swing, y0 + 23, 3, 1, C.boot);
+      rr(4 - swing, y0 + 18, 2, 5, C.skinS);
+      rr(3 - swing, y0 + 23, 4, 1, C.boot);
+      rr(7 + swing, y0 + 18, 2, 5, C.skin);
+      rr(7 + swing, y0 + 23, 4, 1, C.boot);
     }
-    /* arms by pose */
+    /* arms by pose — reaching forward when typing / holding coffee */
     if (pose === 'walk') {
       var sw = phase % 2 === 0 ? 1 : -1;
-      r(x0 + 2, y0 + 9 + sw, 2, 6, C.dressD); px(x0 + 2, y0 + 15 + sw, C.skin);
-      r(x0 + 10, y0 + 9 - sw, 2, 6, C.dressD); px(x0 + 11, y0 + 15 - sw, C.skin);
+      rr(4 + sw, y0 + 9, 2, 5, C.dressD); pp(4 + sw, y0 + 14, C.skinS);
+      rr(6 - sw, y0 + 9, 2, 6, C.dressD); pp(6 - sw, y0 + 15, C.skin);
     } else if (pose === 'sit-type') {
       var tap = phase % 2 === 0 ? 0 : 1;
-      r(x0 + 2, y0 + 9, 2, 5, C.dressD); r(x0 + 3, y0 + 13 + tap, 4, 1, C.skin);
-      r(x0 + 10, y0 + 9, 2, 5, C.dressD); r(x0 + 7, y0 + 13 + (1 - tap), 4, 1, C.skin);
+      rr(5, y0 + 9, 2, 4, C.dressD); rr(6, y0 + 12 + (1 - tap), 6, 1, C.skinS);
+      rr(7, y0 + 9, 2, 4, C.dressD); rr(8, y0 + 11 + tap, 6, 1, C.skin);
     } else if (pose === 'sit-coffee') {
-      /* left arm rests; right arm lifts mug to mouth on a slow cycle */
-      r(x0 + 2, y0 + 9, 2, 6, C.dressD); px(x0 + 2, y0 + 15, C.skin);
+      rr(4, y0 + 9, 2, 6, C.dressD); pp(4, y0 + 15, C.skinS);     /* far arm rests */
       var sip = (t % 5200) > 3600;                                /* sip ~1.6s every 5.2s */
       if (sip) {
-        r(x0 + 10, y0 + 9, 2, 3, C.dressD); r(x0 + 8, y0 + 8, 3, 2, C.skin);
-        r(x0 + 7, y0 + 6, 3, 2, C.mug); r(x0 + 7, y0 + 6, 3, 1, C.coffee);
+        rr(7, y0 + 9, 2, 3, C.dressD); rr(8, y0 + 8, 3, 2, C.skin);
+        rr(10, y0 + 6, 2, 2, C.mug); rr(10, y0 + 6, 2, 1, C.coffee);
       } else {
-        r(x0 + 10, y0 + 9, 2, 5, C.dressD); px(x0 + 11, y0 + 14, C.skin);
-        r(x0 + 11, y0 + 12, 3, 3, C.mug); r(x0 + 11, y0 + 12, 3, 1, C.coffee);
-        /* steam curls */
-        var st = Math.floor(t / 450) % 3;
-        px(x0 + 12 + (st === 1 ? 1 : 0), y0 + 10, '#b9c6dd');
-        px(x0 + 12 + (st === 2 ? 1 : 0), y0 + 8, '#8fa3c4');
+        rr(7, y0 + 9, 2, 4, C.dressD); rr(8, y0 + 12, 4, 1, C.skin);
+        rr(11, y0 + 10, 3, 3, C.mug); rr(11, y0 + 10, 3, 1, C.coffee);
+        var st = Math.floor(t / 450) % 3;                         /* steam curls */
+        pp(12 + (st === 1 ? 1 : 0), y0 + 8, '#b9c6dd');
+        pp(12 + (st === 2 ? 1 : 0), y0 + 6, '#8fa3c4');
       }
-    } else { /* sit-look: hands in lap, head up */
-      r(x0 + 2, y0 + 9, 2, 5, C.dressD); r(x0 + 3, y0 + 14, 3, 2, C.skin);
-      r(x0 + 10, y0 + 9, 2, 5, C.dressD); r(x0 + 8, y0 + 14, 3, 2, C.skin);
+    } else { /* sit-look: hands in lap, still facing the monitor */
+      rr(4, y0 + 9, 2, 5, C.dressD); pp(5, y0 + 14, C.skinS);
+      rr(6, y0 + 9, 2, 5, C.dressD); rr(7, y0 + 14, 4, 1, C.skin);
     }
   }
 
@@ -253,8 +260,10 @@
 
   function draw(t) {
     frame++;
-    /* movement */
-    var speed = 0.55; /* grid px per frame ~ 33px/s at 60fps */
+    /* movement: time-based so 120Hz displays don't walk 2x fast;
+       dt clamped so a hidden-tab gap doesn't teleport her. */
+    var dt = lastT ? Math.min(t - lastT, 100) : 16.7; lastT = t;
+    var speed = 0.033 * dt; /* grid px ~ 33px/s at any refresh rate */
     if (mode === 'walk-desk') {
       x += speed; walkPhase = Math.floor(t / 160);
       if (x >= DESK_X) { x = DESK_X; mode = 'desk'; }
@@ -271,8 +280,8 @@
     else if (mode === 'desk') {
       if (uiState === 'awaiting' || uiState === 'approval' || uiState === 'listening') pose = 'sit-look';
       else pose = 'sit-type';
-    } else { pose = 'walk'; feetY = 54; }
-    arden(x, feetY, pose, pose === 'sit-type' ? Math.floor(t / 140) : walkPhase, t);
+    } else { pose = 'walk'; } /* same feetY as sitting: no drop */
+    arden(x, feetY, pose, pose === 'sit-type' ? Math.floor(t / 140) : walkPhase, t, mode === 'walk-home' ? -1 : 1);
     /* state glyphs, all from real state */
     var glyph = '';
     if (mode !== 'home' && Date.now() < bubbleUntil) glyph = bubble;
