@@ -262,7 +262,7 @@ def default_tool_policies() -> dict[str, ToolPolicy]:
         ),
         # Console (v2.8) — drive the laptop's tmux console, route A
         # from the Dec 8 design: Arden runs on the laptop as
-        # oginterwebs, so she reaches the console through the local
+        # the operator, so she reaches the console through the local
         # tmux socket — no browser tab, no tailnet, no ttyd, no
         # password anywhere in the path. sessions and read are
         # read-only (a pane read changes nothing), so like
@@ -384,6 +384,19 @@ def default_tool_policies() -> dict[str, ToolPolicy]:
         approval_required=True,
         enabled_by_default=False,
     )
+    # vm-forge (2026-12-30, Zach approved): Arden VM creation, hard
+    # caps in ~/ante/vm-forge/vm_forge.py. Create/destroy/start/stop
+    # need one-time approval; list/status read-only.
+    for _n, _r, _d, _a in (
+        ("vm.list", RiskLevel.READ_ONLY, "List vm-forge VMs and caps.", False),
+        ("vm.status", RiskLevel.READ_ONLY, "Status of one vm-forge VM.", False),
+        ("vm.create", RiskLevel.HOST_EXECUTION, "Create a VM (max 3 total, 4 vCPU/8GB/40GB each). One-time approval.", True),
+        ("vm.start", RiskLevel.HOST_EXECUTION, "Start a vm-forge VM. One-time approval.", True),
+        ("vm.stop", RiskLevel.HOST_EXECUTION, "Stop a vm-forge VM. One-time approval.", True),
+        ("vm.destroy", RiskLevel.HOST_EXECUTION, "Destroy a vm-forge VM and its disk. One-time approval.", True),
+    ):
+        policies[_n] = ToolPolicy(name=_n, risk_level=_r, description=_d,
+                                  approval_required=_a, enabled_by_default=True)
     return policies
 
 

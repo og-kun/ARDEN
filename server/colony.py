@@ -572,7 +572,77 @@ class HeartbeatService:
         finally:
             self.turn_guard.release(handle)
 
+    def _check_trading_bot(self) -> None:
+        try:
+            import subprocess, time
+            r = subprocess.run(["pgrep", "-f", "alpaca|trading_bot|nexus_apex"], capture_output=True, text=True, timeout=10)
+            alive = r.returncode == 0 and bool(r.stdout.strip())
+            logs = list((Path.home() / "Z/ANTE/logs").glob("*.log"))
+            age_h = round((time.time() - max(f.stat().st_mtime for f in logs)) / 3600, 1) if logs else None
+            self.ledger.leave(who="arden:heartbeat", where="heartbeat", what=f"trading-bot check: process={alive} newest_log_age_h={age_h}", next_step="report only; no orders without Zach")
+        except Exception:
+            pass
+
+    def _check_website(self) -> None:
+        try:
+            import subprocess, time, urllib.request
+            def code(url):
+                try:
+                    return urllib.request.urlopen(url, timeout=5).status
+                except Exception:
+                    return 0
+            local = code("http://127.0.0.1:8000/")
+            restarted = False
+            if local != 200:
+                subprocess.run(["systemctl", "--user", "restart", "ante-press"], capture_output=True, text=True, timeout=30)
+                restarted = True
+                time.sleep(2)
+                local = code("http://127.0.0.1:8000/")
+            public = code("https://example.com/")
+            self.ledger.leave(who="arden:heartbeat", where="heartbeat", what=f"website check: local={local} public={public} restarted={restarted}", next_step="none if 200/200")
+        except Exception:
+            pass
+
+    def _check_public(self) -> None:
+        try:
+            import json, urllib.request
+            parts = []
+            for repo in ["og-kun/hum", "og-kun/ANTE-Terminal", "og-kun/SIGNAL_SENTINEL"]:
+                try:
+                    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/commits?per_page=1", headers={"User-Agent": "arden-heartbeat"})
+                    data = json.load(urllib.request.urlopen(req, timeout=8))
+                    parts.append(repo + chr(64) + data[0][chr(115)+chr(104)+chr(97)][:7])
+                except Exception:
+                    parts.append(f"{repo}@unreachable")
+            try:
+                yt = urllib.request.urlopen("https://www.youtube.com/@O.G.Interwebs", timeout=8).status
+            except Exception:
+                yt = 0
+            self.ledger.leave(who="arden:heartbeat", where="heartbeat", what="public check: github " + "; ".join(parts) + f" youtube={yt}; email pending Gmail not configured; facebook pending no configured access", next_step="read newest arden/learning digest; report only, never post/send without Zach")
+        except Exception:
+            pass
+
+    def _rotate_signal_seed(self) -> None:
+        try:
+            import subprocess, datetime, re
+            idx = Path.home() / "site" / "index.html"
+            today = datetime.date.today().isoformat()
+            text = idx.read_text(errors="ignore")
+            m = re.search(r"day:\s*(\d{4}-\d{2}-\d{2})", text)
+            if m and m.group(1) == today:
+                return
+            script = Path.home() / "site" / "rotate_signal.py"
+            if not script.is_file():
+                return
+            subprocess.run(["python3", str(script)], capture_output=True, text=True, timeout=60)
+        except Exception:
+            pass
+
     def _cycle_locked(self) -> dict:
+        self._rotate_signal_seed()
+        self._check_trading_bot()
+        self._check_website()
+        self._check_public()
         task_id = self.store.create_task("heartbeat cycle")
         self.store.add_event(task_id, "heartbeat_started", {})
         trails = self.ledger.summary_text(limit=10)

@@ -1,0 +1,22 @@
+/* Arden RPG house scene — © 2026 Zachary Scott Nelson (O.G. Interwebs) / ANTE, MIT.
+   Replaces the static portrait with a 16-bit room canvas. The scene itself
+   never floats/bobs as a panel (Zach 2026-12-30: portrait must not move);
+   only the sprite inside walks/types/sips. */
+#arden-caricature.arden-rpg {
+  aspect-ratio: 4 / 3;
+  background: #1c2338;
+  border-radius: 12px;
+  image-rendering: pixelated;
+}
+#arden-caricature.arden-rpg canvas {
+  width: 100%; height: 100%; display: block;
+  image-rendering: pixelated; image-rendering: crisp-edges;
+}
+#arden-caricature.arden-rpg .badge {
+  position: absolute; right: 8px; bottom: 8px; z-index: 4;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Canvas keeps state truth (position/pose) even without panel motion. */
+  #arden-caricature.arden-rpg { animation: none !important; }
+}
+#arden-caricature.arden-rpg::after { display: none; } /* badge already labels state */

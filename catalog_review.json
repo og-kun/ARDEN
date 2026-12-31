@@ -475,7 +475,7 @@
    "description": "Generate AI-powered business or project ideas   Usage: /ideas [count=5] [context=...]",
    "policy_class": "read_only",
    "exposed": false,
-   "review_note": "Lazy: ante.idea_incubator.ideas_handler \u2014 model call (Ollama port in the plain-talk zip; LM Studio in-tree). Persists generated ideas to data/ JSON cache \u2014 incidental cache write, not user data."
+   "review_note": "Lazy: ante.idea_incubator.ideas_handler \u2014 model call (Antevil port in the plain-talk zip; LM Studio in-tree). Persists generated ideas to data/ JSON cache \u2014 incidental cache write, not user data."
   },
   {
    "name": "/logs",
@@ -1079,6 +1079,7 @@
    "description": "Start the Alpaca profit-optimized trader in LIVE mode (guarded by EMERGENCY_STOP)",
    "policy_class": "financial",
    "exposed": false,
+   "review_note": "DO NOT EXPOSE: spawns `python nexus_profit_optimized_trader.py --interval N --live` detached \u2014 LIVE trading with real money. Guard is env EMERGENCY_STOP, which defaults (unset) to 'not blocking' \u2014 fail-open, the opposite of the workspace contract's fail-closed trading boundary (P3-08). No approval, no confirmation, no dry-run."
   },
   {
    "name": "brand:fix-names",
@@ -1220,7 +1221,7 @@
    "description": "Check LM Studio server health",
    "policy_class": "read_only",
    "exposed": true,
-   "review_note": "LM Studio server health check (lmstudio.js). Read-only info tool; exposed in v1 as the model-backend health signal (v1 re-points it at Ollama)."
+   "review_note": "LM Studio server health check (lmstudio.js). Read-only info tool; exposed in v1 as the model-backend health signal (v1 re-points it at Antevil)."
   },
   {
    "name": "lm:load",
@@ -1242,7 +1243,7 @@
    "description": "List loaded LM Studio models",
    "policy_class": "read_only",
    "exposed": false,
-   "review_note": "Lists loaded LM Studio models. Read-only. LM Studio only \u2014 no Ollama string exists under src/arden/."
+   "review_note": "Lists loaded LM Studio models. Read-only. LM Studio only \u2014 no Antevil string exists under src/arden/."
   },
   {
    "name": "lm:role-model",

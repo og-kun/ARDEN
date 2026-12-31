@@ -27,7 +27,7 @@ LM Studio is OUT of scope for v1. No live funds/trading in v1.
 - Catalog: `ARDEN_COMMAND_CATALOG_AUDIT.json` (136 entries, Aug 2026 snapshot).
 - Scaffold: `~/workspace/arden-v2/` (`arden.py`, `arden.html`, `test_arden.py`,
   `ARCHITECTURE.md`, `README.md`).
-- Ollama port: `~/workspace/arden-plain-talk-ollama.zip` (extracted to /tmp only).
+- Antevil port: `~/workspace/arden-plain-talk-antevil.zip` (extracted to /tmp only).
 - JS confinement: `src/arden/commands/file-ops.js` (`resolveSafePath`).
 
 **Companion file:** `catalog_review.json` in this directory — per-command
@@ -326,7 +326,7 @@ the workspace one, see §8.5): `ARDEN_WORKSPACE_ROOT` (default: CWD),
 `ARDEN_RUNTIME_STATE_DIR` (default `<root>/.arden_runtime`),
 `ARDEN_ALLOWED_READ_ROOTS` (default: just the root),
 `ARDEN_LLM_BASE_URL` (default `http://127.0.0.1:1234/v1` — **LM Studio;
-v1 must override to Ollama, see §8.4**), `ARDEN_LLM_MODEL` (default `""` =
+v1 must override to Antevil, see §8.4**), `ARDEN_LLM_MODEL` (default `""` =
 auto-pick first from `/models`), `ARDEN_LLM_TIMEOUT_S` (30),
 `ARDEN_MAX_PLAN_STEPS` (6), `ARDEN_MAX_READ_BYTES` (65536, min 1024),
 `ARDEN_MAX_SEARCH_RESULTS` (100).
@@ -433,7 +433,7 @@ added with the brief's shape. The palette/suggestions behaviour and the
 
 ---
 
-## 2. Loop semantics — dispatcher tags → Ollama native tool calling
+## 2. Loop semantics — dispatcher tags → Antevil native tool calling
 
 ### 2.1 What the dispatcher actually does
 
@@ -483,18 +483,18 @@ It is the only live model-driven loop in the audited tree.
   overwriting; `append_file` does not; `read_file` has no size limit and
   reads with `errors="ignore"`.
 
-### 2.2 Translation to Ollama native tool calling (v1)
+### 2.2 Translation to Antevil native tool calling (v1)
 
 The tag protocol is replaced, not ported. The loop shape (5 rounds,
 tool-results-fed-back) is kept; the mechanism changes:
 
-| Dispatcher (LM Studio, tags) | v1 (Ollama, native tools) |
+| Dispatcher (LM Studio, tags) | v1 (Antevil, native tools) |
 |---|---|
-| `POST {base}/v1/chat/completions`, no `tools` | `POST http://127.0.0.1:11434/api/chat` with a `tools` array (JSON Schema, flat/simple — strings, numbers, booleans, string arrays; no deep nesting; Ollama's tool schemas are a limited JSON Schema subset) |
+| `POST {base}/v1/chat/completions`, no `tools` | `POST http://127.0.0.1:11435/api/chat` with a `tools` array (JSON Schema, flat/simple — strings, numbers, booleans, string arrays; no deep nesting; Antevil's tool schemas are a limited JSON Schema subset) |
 | Model "chooses" tools by emitting `[READ:]`/`[WRITE:]` text | Model returns `message.tool_calls[]`; the server parses them, never regexes reply text for tags |
-| `safe_chat` retries + 503 reload | Ollama client retries once on connection error / 5xx; on repeated failure the turn ends with an `error` SSE event naming Ollama on port 11434 (never LM Studio) |
+| `safe_chat` retries + 503 reload | Antevil client retries once on connection error / 5xx; on repeated failure the turn ends with an `error` SSE event naming Antevil on port 11435 (never LM Studio) |
 | File tools only, ungated, unconfined | The 5 registered tools of §1.6, gated by `CapabilityPolicy`, confined by `WorkspaceTools._resolve` |
-| Results fed back as `[TOOL RESULT …]` user text | Results fed back as `{"role": "tool", "content": <result>}` messages (Ollama native tool-result role) |
+| Results fed back as `[TOOL RESULT …]` user text | Results fed back as `{"role": "tool", "content": <result>}` messages (Antevil native tool-result role) |
 | History: last 10 messages per agent | History: full turn messages in the session, with tool results truncated (see below); system prompt carries tool rules + memory preload |
 | Agent profile by keyword scoring | Model routing rule §2.3 (same keyword-scoring idea, applied to the 7b/32b choice) |
 
@@ -533,11 +533,11 @@ scaffold used 12 — the brief governs). On the 5th call:
 
 ### 2.3 Router 7b vs 32b decision rule
 
-Models (brief, confirmed against the scaffold and the Ollama port):
-- **32b:** `huihui_ai/qwen2.5-coder-abliterate:32b` — default; multi-step /
+Models (brief, confirmed against the scaffold and the Antevil port):
+- **32b:** `qwen2.5-coder-abliterate-32b` — default; multi-step /
   tool use / coding. Slower (tens of seconds per multi-step turn on the
   RTX 3050 is normal).
-- **7b:** `qwen2.5-coder:7b` — router / short turns / quick questions.
+- **7b:** `qwen2.5-coder-7b` — router / short turns / quick questions.
   Faster; mis-routes tools more often — keep tasks small.
 
 `POST /api/chat` takes `"model": "auto" | "32b" | "7b"`:
@@ -590,8 +590,8 @@ single-threaded per session (no concurrent turns in v1).
 - **Timeout / expiry:** if no decision arrives within the 300 s TTL, the
   pending approval expires and the wait resolves as a deny (same turn-end
   behaviour). A late approve gets `410 Gone` (§3.3).
-- **Ollama down mid-turn:** the turn ends with an `error` event naming
-  Ollama on port 11434. Any pending approval from that turn stays pending
+- **Antevil down mid-turn:** the turn ends with an `error` event naming
+  Antevil on port 11435. Any pending approval from that turn stays pending
   until its TTL expires (it is not auto-consumed).
 - **Approval is per exact call:** approving `workspace.write` for
   `notes/todo.md` with content X does not approve the same tool for a
@@ -615,16 +615,16 @@ the fallback only if FastAPI is unavailable — it is not the v1 stack).
 
 ```json
 {"status": "ok", "version": "1.0.0", "port": 8765,
- "ollama": "ok|unavailable",
+ "antevil": "ok|unavailable",
  "catalog": {"python": 101, "js": 62, "exposed": 22},
  "pending_approvals": 0}
 ```
 
-- `status` is `"ok"` whenever the server answers (even if Ollama is down —
-  Ollama health is the separate `ollama` field).
-- `ollama`: `"ok"` if `GET http://127.0.0.1:11434/api/tags` answers 200,
+- `status` is `"ok"` whenever the server answers (even if Antevil is down —
+  Antevil health is the separate `antevil` field).
+- `antevil`: `"ok"` if `GET http://127.0.0.1:11435/api/tags` answers 200,
   else `"unavailable"`. (The planner's `provider.health()` hits `/models`
-  on an OpenAI-compatible base URL; v1 hits Ollama's `/api/tags`.)
+  on an OpenAI-compatible base URL; v1 hits Antevil's `/api/tags`.)
 - `catalog` counts come from the seeded catalog (static; see §1.1).
   `exposed` is **22** (14 Python + 8 JS, per `catalog_review.json`).
 - `pending_approvals`: count of approvals with `status='pending'` and
@@ -656,7 +656,7 @@ non-write tools — only `workspace.write` produces a diff in v1);
 | `approval_request` | `{"type":"approval_request","approval":{...}}` | The loop hit a mutating tool call; the approval object is the same shape as a `GET /api/approvals` pending entry, plus `task_id`. The loop is paused waiting. |
 | `tool_result` | `{"type":"tool_result","tool":"...","result":{...}}` | A tool executed; `result` is the `ToolResult` dict |
 | `done` | `{"type":"done"}` | Turn finished (final answer already streamed as tokens) |
-| `error` | `{"type":"error","message":"..."}` | Turn failed (Ollama down, round limit hit with an unexecuted mutating call, loop error). No `done` follows an `error`. |
+| `error` | `{"type":"error","message":"..."}` | Turn failed (Antevil down, round limit hit with an unexecuted mutating call, loop error). No `done` follows an `error`. |
 
 - `message` is required, 1–12000 chars (planner's `ChatRequest` bound).
 - The first event of a turn names the model actually used (include
@@ -746,16 +746,16 @@ rejected by the gate (§1.5 hardening). Note the planner's env name is
 may accept the planner's name as a fallback alias but must document
 `ARDEN_WORKSPACE` as canonical.
 
-### 3.5 Ollama
+### 3.5 Antevil
 
-`POST http://127.0.0.1:11434/api/chat`; models
-`huihui_ai/qwen2.5-coder-abliterate:32b` (multi-step/tool use) and
-`qwen2.5-coder:7b` (router/simple). LM Studio is OUT of scope for v1.
-Request shape (scaffold `OllamaClient.chat_stream`): `{"model", "messages",
+`POST http://127.0.0.1:11435/api/chat`; models
+`qwen2.5-coder-abliterate-32b` (multi-step/tool use) and
+`qwen2.5-coder-7b` (router/simple). LM Studio is OUT of scope for v1.
+Request shape (scaffold `AntevilClient.chat_stream`): `{"model", "messages",
 "tools", "stream": true, "options": {"num_ctx": 32768}}`. Health:
-`GET http://127.0.0.1:11434/api/tags`. If Ollama is down, `/health` reports
-`"ollama": "unavailable"` and any chat turn fails fast with an `error` event
-naming Ollama on port 11434.
+`GET http://127.0.0.1:11435/api/tags`. If Antevil is down, `/health` reports
+`"antevil": "unavailable"` and any chat turn fails fast with an `error` event
+naming Antevil on port 11435.
 
 ### 3.6 Contract adjustments vs the brief (flagged, not silent)
 
@@ -827,7 +827,7 @@ file to save time — that re-imports the bug.
 | P1-1 | `arden_omni_agent.py:37` — missing `Path` import | `Path(...)` used with no `from pathlib import Path` → `NameError` on the "launch zsnes" / "play rom" branch | Fresh codebase; the omni-agent is not reused. v1 tests import every module (scaffold's 32-test pattern) so a missing import fails in CI, not in the user's hands. |
 | P2-04 | `/env` leaks secrets | Docstring says "keys (not values)" but the code prints every variable's value (truncated to 60 chars), in all three registry copies | **There is no `/env` tool in v1.** The v1 tool set (§1.6) has no environment-dumping tool at all. `/system` (exposed, read-only info) must never render environment values — if it ever shows env data, it shows names only. |
 | P2-05 | `arden_code.py:348–362` — diff shown after apply | Docstring promises "diff shown first, confirm before apply"; the code prints action + path, asks to confirm, applies, then prints the diff. The user confirms blind. | Diff-before-approval is a structural requirement (§3.2): the server computes the unified diff from the proposed content, the approval request carries it, the UI shows it in the card, and the fingerprint binds the exact content. A write cannot execute without a diff having been shown. |
-| P2-17 / P1-3 | `mistral:latest` defaults | `core/trading_firm.py:59-60` and `ante_hive.py:131` / `ante_healer.py:26` default to `"mistral:latest"`, which is not in his Ollama model list; calls fail unless it was pulled separately | v1 has exactly two model names, both from config with no `mistral` anywhere: `huihui_ai/qwen2.5-coder-abliterate:32b` and `qwen2.5-coder:7b`. No default-model fallback that invents a name: if neither is configured, startup fails loudly. The Ollama health check (`/api/tags`) lists the models actually present. |
+| P2-17 / P1-3 | `mistral:latest` defaults | `core/trading_firm.py:59-60` and `ante_hive.py:131` / `ante_healer.py:26` default to `"mistral:latest"`, which is not in his Antevil model list; calls fail unless it was pulled separately | v1 has exactly two model names, both from config with no `mistral` anywhere: `qwen2.5-coder-abliterate-32b` and `qwen2.5-coder-7b`. No default-model fallback that invents a name: if neither is configured, startup fails loudly. The Antevil health check (`/api/tags`) lists the models actually present. |
 | P2-13 / P1-2 | Dead MCP servers | Four servers use `FastMCPServer` + `@server.handler(...)` + `from mcp.types import Tool` — none of which exist in real fastmcp 4.2.0 / MCP SDK 2.3.0; they fail at import. Same defect class as Part 1 §7.2. | **No MCP servers in v1 at all.** No MCP client, no MCP server, no `fastmcp` dependency. If MCP is ever added, it is a separate task that verifies against the installed library version first. |
 | P2-01 | Newer registry unimportable as placed | `from core.launcher_utils import ...` fails — no `backups/core/`; import success is CWD luck (from the ANTE root it silently binds the live root's `core/launcher_utils`, changing the effective `ANTE_DIR`) | v1 has no ANTE-tree imports and no CWD-dependent resolution: the workspace root comes from `ARDEN_WORKSPACE` or the project `./workspace`, resolved once at startup and logged. |
 | P2-02 | Alias collisions eat commands | `/meta:learn` overwritten by a `/meta:train` alias; `/meta:analyze` alias-only; `/workspace:status` + `/workspace:optimize` registered twice (why the count is 101, not 102) | v1's registry rejects duplicate tool names at registration (`ValueError`, planner behaviour) and v1 has no alias layer at all — the catalog's aliases are display data only, never dispatch targets. |
@@ -854,13 +854,13 @@ file to save time — that re-imports the bug.
   server/
     __init__.py
     app.py                   # FastAPI app factory; route table (§3); uvicorn entry (127.0.0.1:8765)
-    config.py                # RuntimeConfig: ARDEN_WORKSPACE, Ollama URL/models, TTL=300, limits
+    config.py                # RuntimeConfig: ARDEN_WORKSPACE, Antevil URL/models, TTL=300, limits
     policy.py                # RiskLevel, ToolPolicy, CapabilityPolicy, PolicyDenied (fingerprint, grant/consume)
     registry.py              # ToolDefinition, ToolRegistry, _validate_object, ToolCall/ToolResult
     store.py                 # RuntimeStore: tasks, events, approvals (+pending cols §3.3), catalog seed
     workspace.py             # WorkspaceTools: resolve/list/read/search/write (+.bak, diff helper)
     tools.py                 # build_registry(): the 9 v1.4 tools only (§1.6)
-    provider.py              # OllamaClient: /api/chat (native tools, streaming), /api/tags health
+    provider.py              # AntevilClient: /api/chat (native tools, streaming), /api/tags health
     loop.py                  # AgentLoop: 5 rounds, 7b/32b routing (§2.3), approval wait/resume (§2.4)
     catalog.py               # loads catalog_review.json into command_catalog at startup
     static/
@@ -868,7 +868,7 @@ file to save time — that re-imports the bug.
     tests/
       test_policy.py         # fingerprint, grant/consume, TTL expiry, one-time use
       test_workspace.py      # traversal, symlink escape, protected names incl. .env*
-      test_loop.py           # mock-Ollama turn, approval wait/resume, deny ends turn, round-5 rule
+      test_loop.py           # mock-Antevil turn, approval wait/resume, deny ends turn, round-5 rule
       test_api.py            # health/catalog/approvals/chat SSE against a test client
   workspace/                 # default ARDEN_WORKSPACE root for first runs (already present)
 ```
@@ -877,8 +877,8 @@ Rules:
 - **Dependencies:** FastAPI + uvicorn + Python stdlib only. No ANTE-tree
   imports, no `fastmcp`, no Redis, no LM Studio client.
 - **Tests follow the scaffold's pattern** (`test_arden.py`: self-tests with
-  a mock Ollama, no real model needed; 32 tests there). Every module must
-  import cleanly in a VM with no Ollama running; the live-model check runs
+  a mock Antevil, no real model needed; 32 tests there). Every module must
+  import cleanly in a VM with no Antevil running; the live-model check runs
   on his laptop (§8.3).
 - **Single process, localhost only.** No auth in v1 (nothing leaves the
   machine); if it is ever exposed (Tailscale), add a token first — the
@@ -894,7 +894,7 @@ Rules:
   buttons; both disable after a decision and the title gains "— approved"
   / "— denied". The card posts to `/api/approvals/{id}/approve` with the
   fingerprint (not just the id) or `/deny`.
-- Header status line from `GET /health` (Ollama ok/unavailable + model).
+- Header status line from `GET /health` (Antevil ok/unavailable + model).
 - Composer: Enter sends, Shift+Enter newline; input disabled while a turn
   is running (`busy` flag).
 - Command palette (planner pattern, kept): typing `/` shows suggestions
@@ -991,13 +991,13 @@ consequential corrections:
 - The real distribution is: read_only 93, workspace_write 35,
   host_execution 26, financial 4, external_side_effect 5 (of 163).
 
-### 8.3 Ollama native tool calling from the abliterate 32b tag is unverified
+### 8.3 Antevil native tool calling from the abliterate 32b tag is unverified
 
 The scaffold's research says `qwen2.5-coder` supports native tools at all
-sizes on Ollama 0.3.11+ (local Ollama is 0.40.14), and the abliterate 32b
+sizes on Antevil 0.3.11+ (local Antevil is 0.40.14), and the abliterate 32b
 is Hermes's configured default and has answered prompts correctly — but
 **no run in the audited material demonstrates the exact tag
-`huihui_ai/qwen2.5-coder-abliterate:32b` emitting clean Ollama `tool_calls`**.
+`qwen2.5-coder-abliterate-32b` emitting clean Antevil `tool_calls`**.
 The 7b's tool-calling is the shakier side (small models mis-route more
 often), which is why §2.3 forbids the 7b from executing mutating tools.
 **Live check on the laptop before calling the loop done:** run the
@@ -1008,17 +1008,17 @@ narrates instead of calling tools, or loops the same call, fall back to
 plain `qwen2.5-coder:32b` for tool turns — and record which model actually
 ran the turn in the SSE stream (§2.3).
 
-### 8.4 The planner defaults to LM Studio, not Ollama
+### 8.4 The planner defaults to LM Studio, not Antevil
 
 `config.py` defaults `ARDEN_LLM_BASE_URL` to `http://127.0.0.1:1234/v1`
 and `provider.py` speaks OpenAI-compatible `/chat/completions` with
 `response_format: json_schema`. v1 must not inherit either default: the
-base URL is `http://127.0.0.1:11434`, the endpoint is Ollama's `/api/chat`,
-and there is no `response_format` (Ollama's `/api/chat` takes
+base URL is `http://127.0.0.1:11435`, the endpoint is Antevil's `/api/chat`,
+and there is no `response_format` (Antevil's `/api/chat` takes
 `"format": "json"` for plain JSON mode, which is not a full JSON Schema).
 The planner's `provider.py` is therefore **not reused as-is** — v1's
-`provider.py` is a new Ollama client modelled on the scaffold's
-`OllamaClient`, keeping the planner's error-handling shape (provider
+`provider.py` is a new Antevil client modelled on the scaffold's
+`AntevilClient`, keeping the planner's error-handling shape (provider
 errors become turn `error` events, never crashes).
 
 ### 8.5 Env names differ
@@ -1080,14 +1080,14 @@ copy in the tree (P3.2 Hunt 3). It remains the only open recovery item.
 v1 is a fresh build on the planner spine, not a recovery of that runtime,
 and must not assume any file from it exists. If it is ever recovered from
 the laptop or the Windows machine, compare it against this spec before
-merging anything — it predates the 101-command registry and the Ollama
+merging anything — it predates the 101-command registry and the Antevil
 migration.
 
 ### 8.10 Terminology: "Hermes" is two different things
 
 The Sixth/Hermes guide uses "Hermes" as an organisational metaphor
 (Hermes-style organisation); the arden-v2 research uses "Hermes" for the
-Hermes Agent framework (Nous Research, Ollama agent host). This spec means
+Hermes Agent framework (Nous Research, Antevil agent host). This spec means
 the framework only when it says "Hermes", and v1 does not use Hermes — the
 scaffold is the portable fallback and v1 is built on it plus the planner.
 Do not design against the guide's "Hermes" (there is no learning system to
@@ -1105,7 +1105,7 @@ guide).
   orchestrator; false for the JS one, which genuinely calls LM Studio and
   runs shell tool tasks (P3.2 Hunt 1).
 - The registry audit says `Z:\ANTE` is not a Git work tree (Aug 2026).
-  Stale — `~/workspace` on the Fedora laptop is a git repo (10,463 tracked
+  Stale — `~/ante` on the Fedora laptop is a git repo (10,463 tracked
   files).
 - The audit's own P2.3 table label ("Combined, non-vendored: 1,866") was
   corrected in P3.10: 1,866 is the total unique contents including

@@ -15,14 +15,25 @@ VERSION = "2.10.0"
 HOST = "127.0.0.1"
 PORT = 8765
 
-# Ollama (SPEC.md §3.5). LM Studio is out of scope for v1.
-OLLAMA_BASE_URL = "http://127.0.0.1:11434"
-MODEL_32B = "huihui_ai/qwen2.5-coder-abliterate:32b"
-MODEL_7B = "qwen2.5-coder:7b"
-MODEL_CHAT = "llama3.2:3b"  # v2.10.1 non-coder instruct, local Fedora
+# Inference is antevil ONLY (Zach, 2026-12-31): Arden requires a
+# running antevil daemon (https://github.com/og-kun/antevil) with the
+# models below registered. There is no other local inference path and
+# no fallback: if antevil is absent, startup fails closed with a
+# clear error (ARDEN_ANTEVIL_REQUIRED=0 disables that check for tests).
+ANTEVIL_BASE_URL = "http://127.0.0.1:11435"
+MODEL_32B = "qwen2.5-coder-abliterate-32b"
+MODEL_7B = "qwen2.5-coder-7b"
+MODEL_CHAT = "llama3.2-3b"
+# Optional second antevil node (e.g. a Mac running antevil with a
+# small model). No address is hardcoded: set ARDEN_MAC_ANTEVIL_URL to
+# route the 7b slot there explicitly. Default routing is Fedora/local
+# antevil for every slot.
+MODEL_MAC_MINISTRAL = "ministral3-3b"
+MAC_ANTEVIL_URL = ""
+MAC_MODELS = [MODEL_MAC_MINISTRAL]
 
 # Per-model backends (v1.3). Each model may point at a different
-# Ollama server: the 7b router is small enough to run on a second
+# Antevil server: the 7b router is small enough to run on a second
 # machine (e.g. a Mac on the same LAN), while the 19 GB 32b stays on
 # the machine that can hold it. Defaults stay local-only; nothing
 # here hardcodes a remote host.
@@ -139,7 +150,10 @@ MAX_ROUNDS = 5
 MAX_READ_BYTES = 65536
 MAX_SEARCH_RESULTS = 100
 MAX_TOOL_OUTPUT_CHARS = 6000
-NUM_CTX = 32768
+# Antevil budget: the 32B slot at ctx 32768 measured 43.3GB RSS
+# (2026-12-31), over antevil's 24GB budget. Default ctx 8192 keeps
+# every slot inside budget; raise only with a bigger antevil budget.
+NUM_CTX = 8192
 STATE_DIR_NAME = ".arden_runtime"
 DB_FILE_NAME = "arden_runtime.sqlite3"
 
@@ -154,6 +168,24 @@ def _first_env(names: tuple[str, ...], default: str) -> str:
     return default
 
 
+def validate_antevil_url(url: str) -> str:
+    """Antevil-only guard: reject non-HTTP URLs and port 11434 (the
+    retired inference port) so no config can quietly point Arden at a
+    non-antevil backend. Fail closed at startup."""
+    u = (url or "").strip().rstrip("/")
+    if not (u.startswith("http://") or u.startswith("https://")):
+        raise ValueError(
+            f"antevil base URL must be http(s), got {url!r}; "
+            "Arden runs on antevil only (default http://127.0.0.1:11435)")
+    hostport = u.split("://", 1)[1].split("/")[0]
+    if hostport.endswith(":11434"):
+        raise ValueError(
+            f"refusing inference URL {url!r}: port 11434 is not antevil. "
+            "Arden runs on antevil only (default http://127.0.0.1:11435); "
+            "there is no fallback backend")
+    return u
+
+
 @dataclass(frozen=True)
 class RuntimeConfig:
     """Everything the server needs to know at startup."""
@@ -161,12 +193,15 @@ class RuntimeConfig:
     project_dir: Path
     workspace_root: Path
     state_dir: Path
-    ollama_base_url: str = OLLAMA_BASE_URL
-    ollama_base_url_7b: str = OLLAMA_BASE_URL
-    ollama_base_url_32b: str = OLLAMA_BASE_URL
+    antevil_base_url: str = ANTEVIL_BASE_URL
+    antevil_base_url_7b: str = ANTEVIL_BASE_URL
+    antevil_base_url_32b: str = ANTEVIL_BASE_URL
     model_32b: str = MODEL_32B
     model_7b: str = MODEL_7B
     model_chat: str = MODEL_CHAT
+    # Startup fails closed when antevil is unreachable or a required
+    # model is unregistered. Tests may set ARDEN_ANTEVIL_REQUIRED=0.
+    antevil_required: bool = True
     approval_ttl_seconds: int = APPROVAL_TTL_SECONDS
     max_rounds: int = MAX_ROUNDS
     max_read_bytes: int = MAX_READ_BYTES
@@ -367,31 +402,37 @@ class RuntimeConfig:
             else workspace_root / STATE_DIR_NAME
         )
 
-        # Per-model Ollama backends (v1.3). Precedence per model:
+        # Per-model Antevil backends (v1.3). Precedence per model:
         # model-specific var, then the shared var, then localhost.
         # Both the plain and ARDEN_-prefixed spellings are accepted;
         # the plain spelling is the documented one.
         shared_url = _first_env(
-            ("OLLAMA_BASE_URL", "ARDEN_OLLAMA_BASE_URL"), OLLAMA_BASE_URL
+            ("ANTEVIL_BASE_URL", "ARDEN_ANTEVIL_BASE_URL"), ANTEVIL_BASE_URL
         )
         url_7b = _first_env(
             (
-                "OLLAMA_BASE_URL_7B",
-                "ARDEN_OLLAMA_BASE_URL_7B",
-                "OLLAMA_BASE_URL",
-                "ARDEN_OLLAMA_BASE_URL",
+                "ANTEVIL_BASE_URL_7B",
+                "ARDEN_ANTEVIL_BASE_URL_7B",
+                "ANTEVIL_BASE_URL",
+                "ARDEN_ANTEVIL_BASE_URL",
             ),
-        "http://127.0.0.1:11434",  # default local Ollama; set OLLAMA_BASE_URL_7B for a remote host
+            ANTEVIL_BASE_URL,
         )
         url_32b = _first_env(
             (
-                "OLLAMA_BASE_URL_32B",
-                "ARDEN_OLLAMA_BASE_URL_32B",
-                "OLLAMA_BASE_URL",
-                "ARDEN_OLLAMA_BASE_URL",
+                "ANTEVIL_BASE_URL_32B",
+                "ARDEN_ANTEVIL_BASE_URL_32B",
+                "ANTEVIL_BASE_URL",
+                "ARDEN_ANTEVIL_BASE_URL",
             ),
-            OLLAMA_BASE_URL,
+            ANTEVIL_BASE_URL,
         )
+        shared_url = validate_antevil_url(shared_url)
+        url_7b = validate_antevil_url(url_7b)
+        url_32b = validate_antevil_url(url_32b)
+        antevil_required = os.environ.get(
+            "ARDEN_ANTEVIL_REQUIRED", "").strip().lower() not in (
+                "0", "false", "no", "off")
 
         # Heartbeat / colony (v2.2).
         try:
@@ -486,9 +527,11 @@ class RuntimeConfig:
             project_dir=project_dir,
             workspace_root=workspace_root,
             state_dir=state_dir,
-            ollama_base_url=shared_url,
-            ollama_base_url_7b=url_7b,
-            ollama_base_url_32b=url_32b,
+            antevil_base_url=shared_url,
+            antevil_base_url_7b=url_7b,
+            antevil_base_url_32b=url_32b,
+            antevil_required=antevil_required,
+            model_chat=os.environ.get("ARDEN_LLM_MODEL_CHAT", MODEL_CHAT),
             model_32b=os.environ.get("ARDEN_LLM_MODEL_32B", MODEL_32B),
             model_7b=os.environ.get("ARDEN_LLM_MODEL_7B", MODEL_7B),
             whisper_model=os.environ.get("ARDEN_WHISPER_MODEL", WHISPER_MODEL),

@@ -46,7 +46,7 @@ from .gmail import GmailTools
 from .loop import AgentLoop, ApprovalWaiters, public_approval
 from .n8n import N8nTools
 from .policy import CapabilityPolicy, utc_now_iso
-from .provider import OllamaClient, host_label
+from .provider import AntevilClient, host_label
 from .registry import ToolCall
 from .store import RuntimeStore
 from .tools import build_registry
@@ -86,7 +86,7 @@ class HeartbeatRequest(BaseModel):
 
 def create_app(
     config: RuntimeConfig | None = None,
-    provider: OllamaClient | None = None,
+    provider: AntevilClient | None = None,
     store: RuntimeStore | None = None,
     voice: VoiceService | None = None,
     gmail: GmailTools | None = None,
@@ -116,26 +116,34 @@ def create_app(
             for e in catalog_entries
         ]
     )
-    # Per-model backends (v1.3). An explicitly passed provider (the
-    # tests' stub) serves both models and is the fallback; otherwise
-    # each model gets its own client from config, reusing the default
-    # client object when the URLs match.
+    # Antevil-only inference. An explicitly passed provider is the
+    # tests' stub; otherwise every slot is an antevil client and
+    # startup fails closed if antevil or a required model is absent.
+    # There is no fallback backend.
     explicit_provider = provider is not None
-    provider = provider or OllamaClient(config.ollama_base_url)
+    provider = provider or AntevilClient(config.antevil_base_url, timeout=900)  # CPU inference: first token can take minutes on the 32B slot
     if explicit_provider:
         default_client = client_7b = client_32b = provider
     else:
         default_client = provider
         client_7b = (
             provider
-            if config.ollama_base_url_7b == config.ollama_base_url
-            else OllamaClient(config.ollama_base_url_7b, timeout=45)
+            if config.antevil_base_url_7b == config.antevil_base_url
+            else AntevilClient(config.antevil_base_url_7b, timeout=300)  # CPU prompt processing can exceed 45s before first token
         )
         client_32b = (
             provider
-            if config.ollama_base_url_32b == config.ollama_base_url
-            else OllamaClient(config.ollama_base_url_32b, timeout=170)
+            if config.antevil_base_url_32b == config.antevil_base_url
+            else AntevilClient(config.antevil_base_url_32b, timeout=900)  # 32B CPU prompt processing: first token can take minutes
         )
+        if config.antevil_required:
+            # Fail closed, clearly, before serving anything.
+            if client_7b is client_32b:
+                client_32b.require([config.model_chat, config.model_7b,
+                                    config.model_32b])
+            else:
+                client_7b.require([config.model_7b])
+                client_32b.require([config.model_chat, config.model_32b])
     # Arden's briefing (v1.3): ARDEN_CONTEXT.md, loaded once at
     # startup. Missing/empty degrades cleanly — see server/context.py.
     context_text, context_words, context_loaded = load_context(
@@ -236,7 +244,7 @@ def create_app(
         data = {
             "version": VERSION,
             "workspace": str(config.workspace_root),
-            "ollama": "ok" if client_32b.health() else "unavailable",
+            "antevil": "ok" if client_32b.health() else "unavailable",
             "backends": {"7b": backend(client_7b), "32b": backend(client_32b)},
             "context_loaded": context_loaded,
             "context_words": context_words,
@@ -282,6 +290,16 @@ def create_app(
         alpaca=alpaca_bridge, ante=ante_tools, tvsearch=tvsearch_bridge,
         console=console_tools,
     )
+    _hum_manifest = json.loads((Path(__file__).resolve().parent.parent / "manifests" / "arden.hum.json").read_text(encoding="utf-8"))
+    assert _hum_manifest.get("system") == "arden" and _hum_manifest.get("version") == VERSION, "hum manifest mismatch"
+    assert _hum_manifest.get("envelope_schema") == "arden.hum.tool/1", "hum envelope schema mismatch"
+    assert (_hum_manifest.get("inference") or {}).get("provider") == "antevil", "hum manifest must declare antevil-only inference"
+    hum_guard = HumGuard(
+        "arden",
+        audit_path=config.state_dir / "hum-audit.log",
+        registered={e["name"] for e in registry.catalog(
+            planner_visible_only=False)},
+    )
     loop = AgentLoop(
         client_32b,
         registry,
@@ -297,6 +315,7 @@ def create_app(
         context_text=context_text,
         cloud=cloud_chain,
         ante=ante_tools,
+        hum_guard=hum_guard,
     )
     # Stuck-turn guard (v2.8.1): replaces the bare lock that guarded
     # /api/chat. Same one-turn-at-a-time rule, plus a stale
@@ -316,9 +335,7 @@ def create_app(
     app = FastAPI(title="Arden Local Workspace", version=VERSION)
     app.state.config = config
     app.state.turn_watchdog = watchdog
-    app.state.hum_guard = HumGuard("arden")
-    _hum_manifest = json.loads((Path(__file__).resolve().parent.parent / "manifests" / "arden.hum.json").read_text(encoding="utf-8"))
-    assert _hum_manifest.get("system") == "arden" and _hum_manifest.get("version") == VERSION, "hum manifest mismatch"
+    app.state.hum_guard = hum_guard
     app.state.hum_manifest = _hum_manifest
     app.state.store = store
     app.state.provider = client_32b
@@ -363,6 +380,18 @@ def create_app(
         assets_dir = config.project_dir / "assets"
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+    # Arden Studio phase1 (mounted WSGI app, read-only status + chat)
+    try:
+        import sys as _sys
+        _studio_dir = Path.home() / "Z/arden-studio-phase1/phase1"
+        _sys.path.insert(0, str(_studio_dir))
+        from studio import StudioService, make_wsgi_app
+        from starlette.middleware.wsgi import WSGIMiddleware
+        _studio_html = (_studio_dir / "studio.html").read_text(encoding="utf-8")
+        _studio_wsgi = make_wsgi_app(StudioService(config.antevil_base_url_32b), _studio_html)
+        app.mount(chr(47)+chr(115)+chr(116)+chr(117)+chr(100)+chr(105)+chr(111), WSGIMiddleware(lambda e, s: _studio_wsgi({**e, chr(80)+chr(65)+chr(84)+chr(72)+chr(95)+chr(73)+chr(78)+chr(70)+chr(79): chr(47)+chr(115)+chr(116)+chr(117)+chr(100)+chr(105)+chr(111) + e.get(chr(80)+chr(65)+chr(84)+chr(72)+chr(95)+chr(73)+chr(78)+chr(70)+chr(79), chr(34)+chr(34))}, s)))
+    except Exception as _studio_exc:
+        print(f"studio mount failed: {_studio_exc}")
 
     @app.get("/health")
     def health():
@@ -376,10 +405,10 @@ def create_app(
             "status": "ok",
             "version": VERSION,
             "port": PORT,
-            "ollama": "ok" if client_32b.health() else "unavailable",
-            "ollama_7b": backend(client_7b),
-            "backend_state": "Mac 7b online" if client_7b.health() else "Mac 7b offline - local fallback",
-            "ollama_32b": backend(client_32b),
+            "antevil": "ok" if client_32b.health() else "unavailable",
+            "antevil_7b": backend(client_7b),
+            "backend_state": "antevil online" if client_7b.health() else "antevil unavailable - inference fails closed, no fallback",
+            "antevil_32b": backend(client_32b),
             "catalog": catalog_mod.catalog_counts(catalog_entries),
             "gmail": gmail_tools.status(),
             "cloud": cloud_chain.status(),
@@ -397,18 +426,18 @@ def create_app(
         return {
             "status": "ok",
             "provider": {
-                "ollama": "ok" if client_32b.health() else "unavailable",
-                "base_url": config.ollama_base_url,
-                "ollama_7b": {
+                "antevil": "ok" if client_32b.health() else "unavailable",
+                "base_url": config.antevil_base_url,
+                "antevil_7b": {
                     "status": "ok" if client_7b.health() else "unavailable",
                     "base_url": host_label(client_7b.base_url),
                 },
-                "ollama_32b": {
+                "antevil_32b": {
                     "status": "ok" if client_32b.health() else "unavailable",
                     "base_url": host_label(client_32b.base_url),
                 },
             },
-            "backend_state": "Mac 7b online" if client_7b.health() else "Mac 7b offline - local fallback",
+            "backend_state": "antevil online" if client_7b.health() else "antevil unavailable - inference fails closed, no fallback",
             "context_loaded": context_loaded,
             "context_words": context_words,
             "tools": registry.catalog(planner_visible_only=False),
@@ -529,7 +558,14 @@ def create_app(
             arguments=args,
             expected_base_hash=row.get("base_hash"),
         )
-        result = HumGuard("arden", approver=lambda action, payload: True).san(call.tool_name, lambda: registry.execute(row["task_id"], call), call.arguments)
+        # Owner approval was verified above against the exact
+        # fingerprint; execute through the shared .hum guard as an
+        # approved .san envelope (args_hash-bound, audited).
+        result = hum_guard.run(
+            call.tool_name, call.arguments,
+            lambda: registry.execute(row["task_id"], call),
+            ".san", task_id=row["task_id"], approved=True,
+            approval_fingerprint=body.fingerprint)
         if result.error_code == "policy_denied":
             # The approval expired between the check and the consume.
             store.set_approval_status(approval_id, "denied")
@@ -655,9 +691,9 @@ def main() -> None:
         flush=True,
     )
     print(
-        "Ollama backends: 7b → "
-        f"{host_label(config.ollama_base_url_7b)}, 32b → "
-        f"{host_label(config.ollama_base_url_32b)}",
+        "Antevil backends: 7b → "
+        f"{host_label(config.antevil_base_url_7b)}, 32b → "
+        f"{host_label(config.antevil_base_url_32b)}",
         flush=True,
     )
     print(

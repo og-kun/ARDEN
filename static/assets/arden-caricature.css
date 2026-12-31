@@ -1,0 +1,44 @@
+/* Arden caricature pack — © 2026 Zachary Scott Nelson (O.G. Interwebs) / ANTE, MIT */
+.arden{--glow:#67e8f9;--accent:#2563eb;position:relative;display:inline-block;width:220px;aspect-ratio:47/57;border-radius:22px;overflow:hidden;background:#0b1e3a;box-shadow:0 0 0 2px color-mix(in srgb,var(--glow) 65%,transparent),0 0 34px color-mix(in srgb,var(--glow) 55%,transparent);animation:ardenFloat 4.5s ease-in-out infinite}
+.arden img{width:100%;height:100%;object-fit:cover;display:block;transition:filter .45s,transform .45s}
+.arden::before{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.28) 50%,transparent 65%);transform:translateX(-120%);animation:ardenSheen 5.5s ease-in-out infinite}
+.arden::after{content:attr(data-label);position:absolute;left:10px;bottom:10px;z-index:3;padding:4px 10px;border-radius:999px;background:rgba(3,12,28,.72);color:#e0f2fe;font:600 12px/1.4 system-ui;letter-spacing:.14em;text-transform:uppercase;backdrop-filter:blur(6px)}
+.arden .ring{position:absolute;inset:8px;z-index:2;border:1px solid color-mix(in srgb,var(--glow) 45%,transparent);border-radius:16px;pointer-events:none}
+.arden[data-state="idle"]{--glow:#67e8f9}
+.arden[data-state="thinking"]{--glow:#a78bfa;animation-duration:2.6s}.arden[data-state="thinking"] img{filter:saturate(1.15) hue-rotate(12deg);transform:scale(1.04) rotate(-.6deg)}
+.arden[data-state="speaking"]{--glow:#34d399;animation:ardenSpeak .55s ease-in-out infinite alternate}.arden[data-state="speaking"] img{filter:brightness(1.08) saturate(1.12)}
+.arden[data-state="pleased"]{--glow:#fbbf24}.arden[data-state="pleased"] img{filter:brightness(1.1) sepia(.18) saturate(1.2);transform:scale(1.03)}
+.arden[data-state="alert"]{--glow:#f87171;animation:ardenAlert .8s ease-in-out infinite}.arden[data-state="alert"] img{filter:contrast(1.12) saturate(1.25)}
+.arden[data-state="overseer"]{--glow:#e879f9}.arden[data-state="overseer"] img{filter:contrast(1.08) hue-rotate(-14deg) saturate(1.18);transform:scale(1.06)}
+.arden[data-state="sleeping"]{--glow:#64748b;animation-duration:7s}.arden[data-state="sleeping"] img{filter:brightness(.72) saturate(.65)}
+.arden--round{aspect-ratio:1;border-radius:50%}.arden--round::after{display:none}
+@keyframes ardenFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+@keyframes ardenSpeak{from{transform:translateY(0) scale(1)}to{transform:translateY(-3px) scale(1.012)}}
+@keyframes ardenAlert{0%,100%{transform:translateX(0)}25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}
+@keyframes ardenSheen{0%,55%{transform:translateX(-120%)}85%,100%{transform:translateX(120%)}}
+@media (prefers-reduced-motion:reduce){.arden,.arden::before{animation:none}}
+
+/* Final JRPG avatar: one standing portrait, subtle idle bob, state glow/label only. */
+.arden{animation:ardenBob 4s ease-in-out infinite}
+.arden img{image-rendering:auto;object-fit:contain;background:#0b1e3a}
+.arden::before{animation:none}
+.arden[data-state="thinking"]{--glow:#a78bfa;animation:ardenBob 4s ease-in-out infinite}
+.arden[data-state="thinking"] img{transform:rotate(-1deg)}
+.arden[data-state="speaking"]{--glow:#34d399;animation:ardenBob 4s ease-in-out infinite}
+.arden[data-state="speaking"] img{transform:translateY(-2px) scale(1.01)}
+.arden[data-state="alert"],.arden[data-state="awaiting"]{--glow:#f87171;animation:ardenBob 4s ease-in-out infinite}
+.arden[data-state="alert"] img,.arden[data-state="awaiting"] img{transform:translateX(1px)}
+@keyframes ardenBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@media (prefers-reduced-motion:reduce){.arden{animation:none}}
+
+/* Smooth portrait avatar: one standing panel, subtle smooth animation, state glow/label only. */
+.arden{animation:ardenSmoothFloat 6s ease-in-out infinite;transition:filter .6s ease,transform .6s ease}
+.arden img{image-rendering:auto;object-fit:contain;transition:transform .6s ease,filter .6s ease}
+.arden[data-state="thinking"]{--glow:#a78bfa;animation:ardenSmoothFloat 6s ease-in-out infinite}
+.arden[data-state="speaking"]{--glow:#34d399;animation:ardenSmoothFloat 6s ease-in-out infinite}
+.arden[data-state="alert"],.arden[data-state="awaiting"]{--glow:#f87171;animation:ardenSmoothFloat 6s ease-in-out infinite}
+@keyframes ardenSmoothFloat{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-6px) scale(1.005)}}
+@media (prefers-reduced-motion:reduce){.arden{animation:none}}
+
+/* Zach 2026-12-30: portrait must not move. Kill float/bob/sheen everywhere. */
+.arden,.arden::before,.arden img{animation:none !important;transition:none !important;transform:none !important}

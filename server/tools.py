@@ -334,6 +334,14 @@ _ANTE_PROPOSE_SCHEMA = {
     "additionalProperties": False,
 }
 
+_VM_NAME_SCHEMA = {"type": "object", "properties": {"name": {"type": "string"}},
+                   "required": ["name"], "additionalProperties": False}
+_VM_CREATE_SCHEMA = {"type": "object", "properties": {
+    "name": {"type": "string"}, "cpus": {"type": "integer"},
+    "ram": {"type": "integer"}, "disk": {"type": "integer"}},
+    "required": ["name"], "additionalProperties": False}
+_VM_LIST_SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
+
 
 def build_registry(
     policy: CapabilityPolicy,
@@ -715,6 +723,23 @@ def build_registry(
 
     def _ante_propose(task_id: str, call: ToolCall) -> dict:
         return ante_tools.write_proposal(call.arguments)
+
+
+    def _vm(task_id: str, call: ToolCall) -> dict:
+        import subprocess as _sp
+        from pathlib import Path as _P
+        forge = _P.home() / "Z/ANTE/vm-forge/vm_forge.py"
+        action = call.tool_name.split(".", 1)[1]
+        args = call.arguments
+        cmd = ["python3", str(forge), action]
+        if action != "list":
+            cmd.append(str(args.get("name", "")))
+        if action == "create":
+            for k in ("cpus", "ram", "disk"):
+                if k in args:
+                    cmd += [f"--{k}", str(int(args[k]))]
+        r = _sp.run(cmd, capture_output=True, text=True, timeout=120)
+        return {"exit_code": r.returncode, "output": (r.stdout or r.stderr)[:4000]}
 
     registry = ToolRegistry(policy)
     # Late binding (like set_spawn_loop): the learn engine was
@@ -1155,11 +1180,22 @@ def build_registry(
             planner_visible=True,
         )
     )
+
+    for _n, _d, _sch, _risk in (
+        ("vm.list", "List vm-forge VMs + caps. Read-only.", _VM_LIST_SCHEMA, RiskLevel.READ_ONLY),
+        ("vm.status", "Status of one VM by name. Read-only.", _VM_NAME_SCHEMA, RiskLevel.READ_ONLY),
+        ("vm.create", "Create VM: name, optional cpus/ram(GB)/disk(GB). Caps: 3 VMs, 4 vCPU, 8GB, 40GB. Approval required.", _VM_CREATE_SCHEMA, RiskLevel.HOST_EXECUTION),
+        ("vm.start", "Start VM by name. Approval required.", _VM_NAME_SCHEMA, RiskLevel.HOST_EXECUTION),
+        ("vm.stop", "Stop VM by name. Approval required.", _VM_NAME_SCHEMA, RiskLevel.HOST_EXECUTION),
+        ("vm.destroy", "Destroy VM + disk by name. Approval required.", _VM_NAME_SCHEMA, RiskLevel.HOST_EXECUTION),
+    ):
+        registry.register(ToolDefinition(name=_n, description=_d,
+            input_schema=_sch, risk_level=_risk, handler=_vm, planner_visible=True))
     return registry
 
 
-def ollama_tool_schemas(registry: ToolRegistry) -> list[dict]:
-    """The twenty tools as Ollama native-tool schemas (§2.2).
+def antevil_tool_schemas(registry: ToolRegistry) -> list[dict]:
+    """The twenty tools as Antevil native-tool schemas (§2.2).
 
     Flat/simple only — strings, numbers, booleans; no deep nesting.
     """

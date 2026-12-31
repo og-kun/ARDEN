@@ -1,6 +1,6 @@
 """Cloud fallback chain (v2.8) — Gemini, then OpenRouter.
 
-The chain is a heavy-reasoning fallback next to the local Ollama
+The chain is a heavy-reasoning fallback next to the local Antevil
 backends. The local 32b is the default, always; the chain runs only
 when the user explicitly asks for the cloud or picks the cloud model.
 
@@ -437,8 +437,7 @@ class GeminiClient(_OpenAiCompatibleClient):
     Gemini's OpenAI compatibility layer: POST /chat/completions at
     https://generativelanguage.googleapis.com/v1beta/openai/ with
     a Bearer key (created free at Google AI Studio). The key is
-    the prefix is not validated;
-    the API test is the real check.
+    The API test is the real check.
     """
 
     PROVIDER = "gemini"
@@ -543,7 +542,7 @@ class CloudClient:
     Wraps a provider client with the ledger from server/store.py:
     every call checks the day's caps first, records the spend
     after, and records 429s. ``chat_stream`` yields the same event
-    shapes as OllamaClient.chat_stream (one token event with the
+    shapes as AntevilClient.chat_stream (one token event with the
     whole reply, then a final message with no tool calls) so the
     agent loop can consume it unchanged — a cloud turn is
     reasoning-only, never a tool turn.
@@ -743,7 +742,7 @@ class CloudChain:
     the code path is not lost.
 
     ``chat_stream`` tries each provider in order and yields the
-    same event shapes as OllamaClient.chat_stream, so the agent
+    same event shapes as AntevilClient.chat_stream, so the agent
     loop consumes it unchanged. A provider that is not configured,
     over budget, rate-limited, or erroring is skipped; if every
     provider fails, the last error is raised and the loop falls

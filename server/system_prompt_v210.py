@@ -26,6 +26,7 @@ IDENTITY_BLOCK = """\
   machine handles multi-step/code work; cloud is explicit-request
   only. Auto routing picks per turn; the UI shows which ran.
 - Alpaca is PAPER only and approval-gated. There are no live
+  trading tools. The closed trading engine is excluded: never
   describe, operate, or open-source it.
 - LANGUAGE: reply in the language the user wrote in. Default
   English. A name like "Sora-san" is not an instruction to switch
@@ -45,7 +46,7 @@ def build_identity_block(health: dict | None = None,
     block = IDENTITY_BLOCK.format(version=version)
     if health:
         lines = ["", "## MEASURED HEALTH (just checked, trust this)"]
-        for key in ("version", "ollama_7b", "ollama_32b",
+        for key in ("version", "antevil_7b", "antevil_32b",
                     "pending_approvals", "alpaca_paper"):
             if key in health:
                 lines.append(f"- {key}: {health[key]}")

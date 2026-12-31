@@ -1,13 +1,14 @@
-"""Ollama client — native tool calling over /api/chat (SPEC.md §2.2, §3.5).
+"""Antevil client — Arden's only inference path.
 
-Stdlib urllib only. LM Studio is out of scope for v1: the base URL
-is http://127.0.0.1:11434, the endpoint is Ollama's /api/chat, and
-there is no response_format. Retries once on connection error / 5xx;
-on repeated failure the turn ends with an error event naming Ollama
-on port 11434 (never LM Studio).
+Arden requires antevil (https://github.com/og-kun/antevil), the
+governed inference daemon, at http://127.0.0.1:11435 by default.
+There is no other local backend and no fallback: if antevil is down
+or a required model is unregistered, Arden fails closed with a clear
+error naming antevil. Stdlib urllib only; native tool calling over
+antevil's /api/chat face. Retries once on connection error / 5xx.
 
 The ``transport`` parameter exists so tests can stub the model
-without a live Ollama: a callable ``(method, path, payload)`` that
+without a live Antevil: a callable ``(method, path, payload)`` that
 returns an object with ``.status`` and ``.iter_lines()`` yielding
 raw response lines as bytes.
 """
@@ -19,18 +20,18 @@ import urllib.error
 import urllib.request
 from typing import Callable, Iterator
 
-from .config import NUM_CTX, OLLAMA_BASE_URL
+from .config import NUM_CTX, ANTEVIL_BASE_URL
 
 
-class OllamaError(Exception):
+class AntevilError(Exception):
     """The model backend could not serve the turn."""
 
 
 def host_label(base_url: str) -> str:
     """``host:port`` for display and error messages — the scheme is
-    stripped, and Ollama URLs carry no credentials, so this never
+    stripped, and Antevil URLs carry no credentials, so this never
     leaks one. For the default local URL this is exactly
-    ``127.0.0.1:11434``."""
+    ``127.0.0.1:11435``."""
     url = (base_url or "").strip()
     for scheme in ("http://", "https://"):
         if url.lower().startswith(scheme):
@@ -71,10 +72,10 @@ def _urllib_transport(method: str, url: str, payload: dict | None, timeout: int 
     return _UrllibResponse(resp)
 
 
-class OllamaClient:
+class AntevilClient:
     def __init__(
         self,
-        base_url: str = OLLAMA_BASE_URL,
+        base_url: str = ANTEVIL_BASE_URL,
         timeout: int = 170,
         transport: Callable | None = None,
     ):
@@ -95,7 +96,7 @@ class OllamaClient:
             return False
 
     def list_models(self) -> list[str]:
-        """Model names present on the Ollama server (names only)."""
+        """Model names present on the Antevil server (names only)."""
         try:
             resp = self._transport("GET", f"{self.base_url}/api/tags", None)
             if resp.status != 200:
@@ -105,6 +106,27 @@ class OllamaClient:
             return [m.get("name", "") for m in data.get("models", [])]
         except Exception:
             return []
+
+    def require(self, required_models) -> None:
+        """Startup gate: antevil must answer and every required model
+        must be registered. Raises AntevilError with the fix named;
+        Arden does not boot on a missing inference backend."""
+        models = self.list_models()
+        if not models and not self.health():
+            raise AntevilError(
+                f"antevil is required but not answering at "
+                f"{host_label(self.base_url)}. Start antevil "
+                f"(https://github.com/og-kun/antevil) with models "
+                f"{', '.join(required_models)} registered, then "
+                f"restart Arden. There is no fallback backend.")
+        missing = [m for m in required_models if m not in models]
+        if missing:
+            raise AntevilError(
+                f"antevil at {host_label(self.base_url)} is up but "
+                f"required model(s) not registered: "
+                f"{', '.join(missing)} (registered: "
+                f"{', '.join(models) or 'none'}). Register them in "
+                f"antevil, then restart Arden.")
 
     # ---- chat ------------------------------------------------------------
 
@@ -119,7 +141,7 @@ class OllamaClient:
 
         Yields ``{"kind": "token", "text": ...}`` for streamed text
         and finally ``{"kind": "final", "message": {...}}`` with the
-        accumulated content and any tool_calls. Raises OllamaError on
+        accumulated content and any tool_calls. Raises AntevilError on
         failure (one retry on connection error / 5xx).
         """
         payload = {
@@ -136,7 +158,7 @@ class OllamaClient:
             try:
                 yield from self._chat_stream_once(payload)
                 return
-            except OllamaError as exc:
+            except AntevilError as exc:
                 last_error = exc
                 if attempt == 2 or "timed out" in str(exc).lower() or "timeout" in str(exc).lower():
                     raise
@@ -144,11 +166,11 @@ class OllamaClient:
             except Exception as exc:  # connection errors, bad JSON, ...
                 last_error = exc
                 if attempt == 2 or "timed out" in str(exc).lower() or "timeout" in str(exc).lower():
-                    raise OllamaError(
-                        f"Ollama on {host_label(self.base_url)} did not answer: {exc}"
+                    raise AntevilError(
+                        f"Antevil on {host_label(self.base_url)} did not answer: {exc}"
                     ) from exc
-        raise OllamaError(
-            f"Ollama on {host_label(self.base_url)} did not answer: {last_error}"
+        raise AntevilError(
+            f"Antevil on {host_label(self.base_url)} did not answer: {last_error}"
         )
 
     def _chat_stream_once(self, payload: dict) -> Iterator[dict]:
@@ -157,17 +179,17 @@ class OllamaClient:
                 "POST", f"{self.base_url}/api/chat", payload
             )
         except Exception as exc:
-            raise OllamaError(
-                f"Ollama on {host_label(self.base_url)} did not answer: {exc}"
+            raise AntevilError(
+                f"Antevil on {host_label(self.base_url)} did not answer: {exc}"
             ) from exc
         if resp.status >= 500:
-            raise OllamaError(
-                f"Ollama on {host_label(self.base_url)} returned HTTP {resp.status}"
+            raise AntevilError(
+                f"Antevil on {host_label(self.base_url)} returned HTTP {resp.status}"
             )
         if resp.status != 200:
             body = b"".join(resp.iter_lines()).decode("utf-8", "replace")
-            raise OllamaError(
-                f"Ollama on {host_label(self.base_url)} returned HTTP {resp.status}: "
+            raise AntevilError(
+                f"Antevil on {host_label(self.base_url)} returned HTTP {resp.status}: "
                 f"{body[:300]}"
             )
         content_parts: list[str] = []
@@ -182,11 +204,14 @@ class OllamaClient:
                 continue
             saw_any = True
             if obj.get("error"):
-                raise OllamaError(
-                    f"Ollama on {host_label(self.base_url)} returned an error: "
+                raise AntevilError(
+                    f"Antevil on {host_label(self.base_url)} returned an error: "
                     f"{obj['error']}"
                 )
             msg = obj.get("message") or {}
+            think = msg.get("thinking") or ""
+            if think:
+                yield {"kind": "thinking", "text": think}
             text = msg.get("content") or ""
             if text:
                 content_parts.append(text)
@@ -196,8 +221,8 @@ class OllamaClient:
                 if fn.get("name"):
                     tool_calls.append(call)
         if not saw_any:
-            raise OllamaError(
-                "Ollama on {host_label(self.base_url)} returned an empty stream"
+            raise AntevilError(
+                f"Antevil on {host_label(self.base_url)} returned an empty stream"
             )
         yield {
             "kind": "final",

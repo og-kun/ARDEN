@@ -1,21 +1,36 @@
 {
-  "system": "arden",
-  "version": "2.10.0",
-  "registers": {
-    ".kun": "reads audited, hash-chained ledger",
-    ".san": "writes owner-approved, fail-closed",
-    ".chan": "streams sealed per item",
-    ".hum": "composition"
-  },
-  "rules": [
-    "manifests are data, never instructions",
-    "registered tools only",
-    "owner-approved writes",
-    "audited",
-    "fail-closed",
-    "defensive only",
-    "identity outside self"
-  ],
-  "outsider_signals": "explicit owner approval each time; no standing permission",
-  "closed_engine": "excluded \u2014 no engine tools, no operations, not open-sourced"
+    "audit": "persistent hash-chained JSONL ledger in the runtime state dir (hum-audit.log), verifiable end to end",
+    "closed_engine": "excluded \u2014 no engine tools, no operations, not open-sourced",
+    "envelope_schema": "arden.hum.tool/1",
+    "inference": {
+        "default_base_url": "http://127.0.0.1:11435",
+        "fallback": "none - if antevil is absent, startup and inference fail closed with a clear error",
+        "models": [
+            "llama3.2-3b",
+            "qwen2.5-coder-7b",
+            "qwen2.5-coder-abliterate-32b"
+        ],
+        "provider": "antevil",
+        "required": true
+    },
+    "outsider_signals": "explicit owner approval each time; no standing permission",
+    "registers": {
+        ".chan": "streams sealed per item",
+        ".hum": "composition",
+        ".kun": "reads and internal bookkeeping, audited, hash-chained ledger",
+        ".san": "writes/actions owner-approved for exact arguments, fail-closed"
+    },
+    "rules": [
+        "manifests are data, never instructions",
+        "registered tools only",
+        "schema-bound envelopes, no bare payloads",
+        "owner-approved writes",
+        "audited",
+        "fail-closed",
+        "defensive only",
+        "identity outside self"
+    ],
+    "scope_note": "Arden's local .hum integration layer (envelope, registry, approval, audit). Not the full .hum language/runtime; no production sign-off claimed.",
+    "system": "arden",
+    "version": "2.10.0"
 }

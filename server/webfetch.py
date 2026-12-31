@@ -13,7 +13,7 @@ read-only by construction:
   private, loopback, link-local, unique-local, CGNAT, and
   multicast destinations are refused — including a DNS name that
   *resolves* to one of those. Arden's own server (127.0.0.1:8765)
-  and Ollama (127.0.0.1:11434) cannot be reached through this
+  and Antevil (127.0.0.1:11435) cannot be reached through this
   tool. A hostname that cannot be resolved is refused too: an
   unverifiable destination is not fetched.
 - Max 3 redirects; every redirect target is re-checked by the
@@ -71,7 +71,7 @@ _BLOCKED_NETWORKS = tuple(
     for net in (
         "0.0.0.0/8",
         "10.0.0.0/8",
-        "100.64.0.0/10",
+        "<tailnet-host>/10",  # CGNAT / tailnet range
         "127.0.0.0/8",
         "169.254.0.0/16",
         "172.16.0.0/12",

@@ -293,7 +293,7 @@ TVSEARCH_ENTRIES: list[dict] = [
 #   workspace.status — v1 workspace health snapshot (inline handler)
 #   system.info — OS / Python / resource info, env values never shown
 #   task.logs — the v1 task-event log (the /logs surface)
-#   ollama.health — Ollama /api/tags health (lm:health re-pointed)
+#   antevil.health — Antevil /api/tags health (lm:health re-pointed)
 #   server.health — this server's /health
 EXPOSED_HANDLER_MAP: dict[str, str] = {
     # Python layer
@@ -316,7 +316,7 @@ EXPOSED_HANDLER_MAP: dict[str, str] = {
     "file:read": "workspace.read",
     "file:write": "workspace.write",
     "help": "catalog.lookup",
-    "lm:health": "ollama.health",
+    "lm:health": "antevil.health",
     "server:health": "server.health",
     "status": "runtime.status",
     "workspace:status": "workspace.status",

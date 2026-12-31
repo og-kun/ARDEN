@@ -3,7 +3,7 @@
 
 Run: .venv/bin/python test_server.py
 Prints PASS/FAIL per test and exits non-zero on any failure.
-No real Ollama is needed: the model is stubbed at the transport
+No real Antevil is needed: the model is stubbed at the transport
 layer. The API tests boot a real uvicorn on 127.0.0.1:18765 and
 drive it with stdlib urllib, including a full SSE chat round with a
 write that is approved through the REST endpoint.
@@ -31,7 +31,7 @@ from server.config import RuntimeConfig  # noqa: E402
 from server.context import load_context  # noqa: E402
 from server.loop import AgentLoop, ApprovalWaiters  # noqa: E402
 from server.policy import CapabilityPolicy  # noqa: E402
-from server.provider import OllamaClient  # noqa: E402
+from server.provider import AntevilClient  # noqa: E402
 from server.registry import ToolCall, ToolRegistry  # noqa: E402
 from server.store import RuntimeStore  # noqa: E402
 from server.tools import build_registry  # noqa: E402
@@ -75,7 +75,7 @@ class StubResponse:
 
 
 class StubTransport:
-    """Canned Ollama. Each POST /api/chat pops one scripted reply."""
+    """Canned Antevil. Each POST /api/chat pops one scripted reply."""
 
     def __init__(self):
         self.chat_scripts = []
@@ -91,11 +91,11 @@ class StubTransport:
                 return StubResponse(503, [json.dumps({"error": "down"})])
             return StubResponse(
                 200,
-                [json.dumps({"models": [{"name": "qwen2.5-coder:7b"}]})],
+                [json.dumps({"models": [{"name": "qwen2.5-coder-7b"}]})],
             )
         if method == "POST" and url.endswith("/api/chat"):
             if not self.chat_scripts:
-                raise AssertionError("stub Ollama: no scripted reply left")
+                raise AssertionError("stub Antevil: no scripted reply left")
             return StubResponse(200, self.chat_scripts.pop(0))
         return StubResponse(404, [json.dumps({"error": "not found"})])
 
@@ -129,7 +129,7 @@ def text_lines(text):
 
 
 class FailingTransport:
-    """Ollama that is down: GET /api/tags fails, chat raises."""
+    """Antevil that is down: GET /api/tags fails, chat raises."""
 
     def __init__(self):
         self.calls = []
@@ -176,7 +176,7 @@ class Env:
         self.workspace = WorkspaceTools(self.ws_root)
         self.policy = CapabilityPolicy(self.store)
         self.transport = StubTransport()
-        self.provider = OllamaClient(transport=self.transport)
+        self.provider = AntevilClient(transport=self.transport)
         self.provider_7b = self.provider
         self.provider_32b = self.provider
         # Gmail (v1.4): a stub client when given, else a real client
@@ -303,14 +303,14 @@ class Env:
         colony_mod.set_spawn_loop(self.loop)
 
     def use_backends(self, transport_7b, transport_32b,
-                     url_7b="http://192.0.2.10:11434",
-                     url_32b="http://127.0.0.1:11434"):
+                     url_7b="http://192.168.0.64:11435",
+                     url_32b="http://127.0.0.1:11435"):
         """Point the loop's 7b/32b at distinct stub transports (v1.3).
         The fallback target stays the single local provider."""
         self.transport_7b = transport_7b
         self.transport_32b = transport_32b
-        self.provider_7b = OllamaClient(base_url=url_7b, transport=transport_7b)
-        self.provider_32b = OllamaClient(base_url=url_32b, transport=transport_32b)
+        self.provider_7b = AntevilClient(base_url=url_7b, transport=transport_7b)
+        self.provider_32b = AntevilClient(base_url=url_32b, transport=transport_32b)
         self.loop.providers = {"7b": self.provider_7b, "32b": self.provider_32b}
 
     def cleanup(self):
@@ -523,7 +523,7 @@ def test_pending_approval_reuse_same_call():
 def test_absolute_path_outside_root_rejected():
     env = Env()
     try:
-        for bad in ("/etc/passwd", "/tmp/outside.txt", "/home/example/.ssh/id_ed25519"):
+        for bad in ("/etc/passwd", "/tmp/outside.txt", "/home/user/.ssh/id_ed25519"):
             try:
                 env.workspace.resolve(bad)
             except PathEscapeError:
@@ -790,7 +790,7 @@ def test_registry_rejects_duplicates_and_unknown_policy():
         env.cleanup()
 
 
-# ---------------------------------------------------------------- loop (stubbed Ollama)
+# ---------------------------------------------------------------- loop (stubbed Antevil)
 
 @test
 def test_loop_read_only_round():
@@ -1069,7 +1069,7 @@ def test_loop_deny_ends_turn_without_writing():
 
 
 @test
-def test_loop_ollama_down_errors():
+def test_loop_antevil_down_errors():
     env = Env()
     try:
         def failing_transport(method, url, payload):
@@ -1079,10 +1079,10 @@ def test_loop_ollama_down_errors():
         task_id, events = env.run_loop("hello", model="7b")
         check(
             any(
-                e.get("type") == "error" and "127.0.0.1:11434" in e.get("message", "")
+                e.get("type") == "error" and "127.0.0.1:11435" in e.get("message", "")
                 for e in events
             ),
-            f"no Ollama error event: {events}",
+            f"no Antevil error event: {events}",
         )
         check(not any(e.get("type") == "done" for e in events), "error turn emitted done")
     finally:
@@ -1176,7 +1176,7 @@ class ApiServer:
             # TradingView for real.
             tvsearch_server_path=os.path.join(self.tmp, "tvsearch-server.js"),
         )
-        provider = OllamaClient(transport=stub)
+        provider = AntevilClient(transport=stub)
         self.app = create_app(config=config, provider=provider, voice=voice, gmail=gmail, cloud=cloud, n8n=n8n, alpaca=alpaca, ante=ante, tvsearch=tvsearch)
         self.store = self.app.state.store
         self.server = uvicorn.Server(
@@ -1308,7 +1308,7 @@ def test_api_health_and_catalog():
         check(status == 200, f"health {status}: {body}")
         check(body["status"] == "ok", f"health body: {body}")
         check(body["catalog"] == {"python": 101, "js": 62, "gmail": 4, "colony": 4, "n8n": 6, "web": 1, "alpaca": 47, "ante": 4, "tvsearch": 7, "exposed": 94, "total": 236}, f"catalog counts: {body['catalog']}")
-        check(body["ollama"] == "ok", f"ollama: {body}")
+        check(body["antevil"] == "ok", f"antevil: {body}")
         check(body["pending_approvals"] == 0, f"pending: {body}")
         check(body["gmail"]["configured"] is False, f"gmail should be unconfigured here: {body['gmail']}")
         check(body["cloud"]["configured"] is False, f"cloud should be unconfigured here: {body.get('cloud')}")
@@ -1907,32 +1907,32 @@ def test_config_per_model_urls_default_to_local():
             workspace_root=os.path.join(tmp, "ws"),
             state_dir=os.path.join(tmp, "state"),
         )
-        check(config.ollama_base_url == "http://127.0.0.1:11434", f"shared: {config.ollama_base_url}")
-        check(config.ollama_base_url_7b == "http://127.0.0.1:11434", f"7b: {config.ollama_base_url_7b}")
-        check(config.ollama_base_url_32b == "http://127.0.0.1:11434", f"32b: {config.ollama_base_url_32b}")
+        check(config.antevil_base_url == "http://127.0.0.1:11435", f"shared: {config.antevil_base_url}")
+        check(config.antevil_base_url_7b == "http://127.0.0.1:11435", f"7b: {config.antevil_base_url_7b}")
+        check(config.antevil_base_url_32b == "http://127.0.0.1:11435", f"32b: {config.antevil_base_url_32b}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 @test
 def test_config_per_model_urls_from_env():
-    """v1.3: OLLAMA_BASE_URL_7B / _32B win; each falls back to the
-    shared OLLAMA_BASE_URL, then to localhost."""
-    names = ("OLLAMA_BASE_URL", "OLLAMA_BASE_URL_7B", "OLLAMA_BASE_URL_32B",
-             "ARDEN_OLLAMA_BASE_URL", "ARDEN_OLLAMA_BASE_URL_7B",
-             "ARDEN_OLLAMA_BASE_URL_32B")
+    """v1.3: ANTEVIL_BASE_URL_7B / _32B win; each falls back to the
+    shared ANTEVIL_BASE_URL, then to localhost."""
+    names = ("ANTEVIL_BASE_URL", "ANTEVIL_BASE_URL_7B", "ANTEVIL_BASE_URL_32B",
+             "ARDEN_ANTEVIL_BASE_URL", "ARDEN_ANTEVIL_BASE_URL_7B",
+             "ARDEN_ANTEVIL_BASE_URL_32B")
     saved = {k: os.environ.get(k) for k in names}
     try:
         for k in names:
             os.environ.pop(k, None)
-        os.environ["OLLAMA_BASE_URL_7B"] = "http://192.0.2.10:11434"
-        os.environ["OLLAMA_BASE_URL"] = "http://127.0.0.1:11434"
+        os.environ["ANTEVIL_BASE_URL_7B"] = "http://192.168.0.64:11435"
+        os.environ["ANTEVIL_BASE_URL"] = "http://127.0.0.1:11435"
         config = RuntimeConfig.from_env()
-        check(config.ollama_base_url_7b == "http://192.0.2.10:11434", f"7b: {config.ollama_base_url_7b}")
-        check(config.ollama_base_url_32b == "http://127.0.0.1:11434", f"32b fallback: {config.ollama_base_url_32b}")
-        os.environ["OLLAMA_BASE_URL_32B"] = "http://10.0.0.5:11434"
+        check(config.antevil_base_url_7b == "http://192.168.0.64:11435", f"7b: {config.antevil_base_url_7b}")
+        check(config.antevil_base_url_32b == "http://127.0.0.1:11435", f"32b fallback: {config.antevil_base_url_32b}")
+        os.environ["ANTEVIL_BASE_URL_32B"] = "http://10.0.0.5:11435"
         config = RuntimeConfig.from_env()
-        check(config.ollama_base_url_32b == "http://10.0.0.5:11434", f"32b: {config.ollama_base_url_32b}")
+        check(config.antevil_base_url_32b == "http://10.0.0.5:11435", f"32b: {config.antevil_base_url_32b}")
     finally:
         for k, v in saved.items():
             if v is None:
@@ -1953,7 +1953,7 @@ def test_loop_7b_text_turn_uses_7b_backend():
         task_id, events = env.run_loop("hi", model="7b")
         check("done" in [e.get("type") for e in events], f"no done: {events}")
         posts_7b = [u for m, u in t7b.calls if m == "POST"]
-        check(posts_7b == ["http://192.0.2.10:11434/api/chat"], f"7b calls: {t7b.calls}")
+        check(posts_7b == ["http://192.168.0.64:11435/api/chat"], f"7b calls: {t7b.calls}")
         check(t32b.calls == [], f"32b backend was called: {t32b.calls}")
     finally:
         env.cleanup()
@@ -1975,43 +1975,38 @@ def test_loop_32b_read_turn_uses_32b_backend():
         task_id, events = env.run_loop("what is in notes.txt?", model="32b")
         check(any(e.get("type") == "tool_result" for e in events), f"no tool_result: {events}")
         posts_32b = [u for m, u in t32b.calls if m == "POST"]
-        check(posts_32b == ["http://127.0.0.1:11434/api/chat"] * 2, f"32b calls: {t32b.calls}")
+        check(posts_32b == ["http://127.0.0.1:11435/api/chat"] * 2, f"32b calls: {t32b.calls}")
         check(t7b.calls == [], f"7b backend was called: {t7b.calls}")
     finally:
         env.cleanup()
 
 
 @test
-def test_loop_7b_backend_fallback_to_local():
-    """v1.3: the 7b backend down (sleeping Mac) falls back to the
-    local backend for the call, logs model_backend_fallback, and
-    the turn completes."""
+def test_loop_antevil_down_no_fallback():
+    """Antevil-only: the routed antevil backend down fails closed
+    naming antevil; no other backend is tried, no done event."""
     env = Env()
     try:
         t32b = StubTransport()
         env.use_backends(FailingTransport(), t32b)
         env.transport.chat_scripts = [text_lines("hello from local.")]
         task_id, events = env.run_loop("hi", model="7b")
-        check("done" in [e.get("type") for e in events], f"no done: {events}")
-        check(any(e.get("type") == "token" and "hello from local" in e.get("text", "") for e in events),
-              f"fallback reply missing: {events}")
-        fb = [
-            e for e in env.store.list_events(task_id)
-            if e["event_type"] == "model_backend_fallback"
-        ]
-        check(len(fb) == 1, f"fallback event missing: {env.store.list_events(task_id)}")
-        payload = json.loads(fb[0]["payload_json"])
-        check(payload["failed_host"] == "192.0.2.10:11434", f"failed_host: {payload}")
-        check(payload["fallback_host"] == "127.0.0.1:11434", f"fallback_host: {payload}")
-        check(any(m == "POST" for m, _ in env.transport.calls), "local backend never called")
+        check(any(e.get("type") == "error" and "Antevil" in e.get("message", "")
+                  for e in events), f"no antevil error: {events}")
+        check(not any(e.get("type") == "done" for e in events),
+              "error turn emitted done")
+        check(t32b.calls == [], f"fallback backend was called: {t32b.calls}")
+        fb = [e for e in env.store.list_events(task_id)
+              if e["event_type"] == "model_backend_fallback"]
+        check(fb == [], f"fallback event present: {fb}")
     finally:
         env.cleanup()
 
 
 @test
-def test_loop_both_backends_down_errors_naming_local_host():
-    """v1.3: per-model backend down AND the local fallback down —
-    the turn ends with the clear Ollama error naming the host."""
+def test_loop_both_backends_down_errors_naming_antevil_host():
+    """Antevil down on every slot: clear error naming the antevil
+    host, no fallback, no done."""
     env = Env()
     try:
         env.use_backends(FailingTransport(), FailingTransport())
@@ -2023,10 +2018,11 @@ def test_loop_both_backends_down_errors_naming_local_host():
         task_id, events = env.run_loop("hello", model="7b")
         check(
             any(
-                e.get("type") == "error" and "127.0.0.1:11434" in e.get("message", "")
+                e.get("type") == "error" and "Antevil on" in e.get("message", "")
+                and ":11435" in e.get("message", "")
                 for e in events
             ),
-            f"no Ollama error naming the local host: {events}",
+            f"no Antevil error naming the host: {events}",
         )
         check(not any(e.get("type") == "done" for e in events), "error turn emitted done")
     finally:
@@ -2098,10 +2094,10 @@ def test_api_health_reports_backends_and_context():
     try:
         status, body = api.get("/health")
         check(status == 200, f"health {status}: {body}")
-        for key in ("ollama_7b", "ollama_32b"):
+        for key in ("antevil_7b", "antevil_32b"):
             check(key in body, f"health missing {key}: {body}")
             check(body[key]["status"] == "ok", f"{key}: {body[key]}")
-            check(body[key]["base_url"] == "127.0.0.1:11434", f"{key} host: {body[key]}")
+            check(body[key]["base_url"] == "127.0.0.1:11435", f"{key} host: {body[key]}")
         check(body.get("context_loaded") is True, f"context_loaded: {body}")
         check(body.get("context_words", 0) > 1000, f"context_words: {body}")
         events, done = sse_chat(api, "/status")
@@ -2114,8 +2110,8 @@ def test_api_health_reports_backends_and_context():
         check(results, f"no /status result: {events}")
         backends = results[0].get("backends", {})
         check(set(backends) == {"7b", "32b"}, f"backends: {backends}")
-        check(backends["7b"]["base_url"] == "127.0.0.1:11434", f"7b backend: {backends}")
-        check(backends["32b"]["base_url"] == "127.0.0.1:11434", f"32b backend: {backends}")
+        check(backends["7b"]["base_url"] == "127.0.0.1:11435", f"7b backend: {backends}")
+        check(backends["32b"]["base_url"] == "127.0.0.1:11435", f"32b backend: {backends}")
     finally:
         api.stop()
 
@@ -3206,10 +3202,10 @@ def test_api_heartbeat_status_and_toggle():
 def test_provider_timeout_is_900():
     import urllib.request
 
-    from server.provider import OllamaClient, _urllib_transport
+    from server.provider import AntevilClient, _urllib_transport
 
     # the stored default
-    check(OllamaClient().timeout == 170, f"default timeout: {OllamaClient().timeout}")
+    check(AntevilClient().timeout == 170, f"default timeout: {AntevilClient().timeout}")
     # the transport actually waits 900 s on POST (the v2.1 fix,
     # baked in here) and 5 s on GET.
     seen: dict = {}
@@ -3223,13 +3219,13 @@ def test_provider_timeout_is_900():
     try:
         try:
             _urllib_transport(
-                "POST", "http://127.0.0.1:11434/api/chat", {"model": "x"}
+                "POST", "http://127.0.0.1:11435/api/chat", {"model": "x"}
             )
         except ConnectionError:
             pass
         check(seen.get("timeout") == 170, f"POST timeout: {seen}")
         try:
-            _urllib_transport("GET", "http://127.0.0.1:11434/api/tags", None)
+            _urllib_transport("GET", "http://127.0.0.1:11435/api/tags", None)
         except ConnectionError:
             pass
         check(seen.get("timeout") == 5, f"GET timeout: {seen}")
@@ -4971,7 +4967,7 @@ def test_webfetch_url_validation():
         "ftp://example.com/x",
         "http://localhost:8765/",
         "http://127.0.0.1/",
-        "http://192.0.2.10:11434/",
+        "http://192.168.0.64:11435/",
         "http://10.0.0.5/",
         "http://172.16.4.2/",
         "http://[::1]/",

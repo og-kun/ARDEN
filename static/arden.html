@@ -58,7 +58,7 @@
     flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column;
   }
   #log {
-    flex: 1 1 auto; overflow-y: auto; padding: 16px; max-width: 860px;
+    flex: 1 1 auto; overflow-y: auto; padding: 20px 28px; max-width: none;
     width: 100%; margin: 0 auto;
   }
   /* ---------- messages ---------- */
@@ -67,7 +67,10 @@
   .msg.user::before { content: "you> "; color: #8b949e; }
   .msg.arden { color: #e6edf3; }
   .msg.arden::before { content: "arden> "; color: #7ee787; }
-  .msg.arden.streaming::after { content: "▍"; color: #7ee787; animation: blink 1s steps(1) infinite; }
+  .thinking { color:#8b949e; font-style:italic; font-size:14px; margin:0 0 10px; white-space:pre-wrap; }
+  .thinking::before { content:"arden thinking> "; color:#d2a8ff; font-style:normal; }
+  .msg.arden { font-size:17px; line-height:1.7; }
+  .msg.arden.streaming::after { content: "▍"; color: #7ee787; animation: none; }
   @keyframes blink { 50% { opacity: 0; } }
   .tool { color: #d2a8ff; font-size: 13px; margin: 0 0 6px; white-space: pre-wrap; word-wrap: break-word; }
   .tool::before { content: "[tool] "; color: #8b949e; }
@@ -130,7 +133,7 @@
   }
   /* ---------- sidebar ---------- */
   #side {
-    flex: 0 0 340px; border-left: 1px solid #21262d; background: #0d1117;
+    flex: 0 0 260px; border-left: 1px solid #21262d; background: #0d1117;
     display: flex; flex-direction: column; min-height: 0;
   }
   #side-tabs { display: flex; border-bottom: 1px solid #21262d; flex: 0 0 auto; }
@@ -175,7 +178,7 @@
   #composer {
     flex: 0 0 auto; border-top: 1px solid #21262d; padding: 12px 16px; background: #0d1117;
   }
-  #composer .wrap { max-width: 860px; margin: 0 auto; }
+  #composer .wrap { max-width: none; margin: 0; }
   #composer .model-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; color: #8b949e; }
   #composer select {
     padding: 5px 8px; border-radius: 6px; border: 1px solid #30363d;
@@ -214,11 +217,11 @@
     border: 1px solid #30363d; border-radius: 12px; background: #161b22;
     overflow: hidden;
   }
-  @keyframes char-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+  @keyframes char-bob { 0%, 100% { transform: none; } }
   @keyframes char-blink { 0%, 92%, 100% { transform: scaleY(1); } 94%, 96% { transform: scaleY(0.1); } }
   @keyframes char-pulse { 0%, 100% { opacity: .3; } 50% { opacity: .65; } }
-  @keyframes char-float { 0%, 100% { transform: translateY(0); opacity: .7; } 50% { transform: translateY(-4px); opacity: 1; } }
-  @keyframes char-sway { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-1px) rotate(1.2deg); } }
+  @keyframes char-float { 0%, 100% { transform: none; opacity: .85; } }
+  @keyframes char-sway { 0%, 100% { transform: none; } }
   @keyframes char-speak { from { transform: scaleY(1); } to { transform: scaleY(2.4); } }
   @keyframes char-wave { from { transform: scaleY(.4); } to { transform: scaleY(1); } }
   @keyframes char-ring { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
@@ -243,7 +246,7 @@
   #rec-indicator.show { display: flex; }
   #rec-indicator .rec-dot {
     width: 10px; height: 10px; border-radius: 50%; background: #f85149;
-    animation: char-pulse 1s ease-in-out infinite;
+    animation: none;
   }
   #level-bar { flex: 1; height: 6px; background: #21262d; border-radius: 999px; overflow: hidden; }
   #level-fill { height: 100%; width: 0%; background: #7ee787; border-radius: 999px; }
@@ -306,7 +309,8 @@ main, #main, #chat-pane { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 }
 
 </style>
-<link rel="stylesheet" href="/static/assets/arden-caricature.css"></head>
+<link rel="stylesheet" href="/static/assets/arden-caricature.css">
+<link rel="stylesheet" href="/static/assets/arden-rpg-scene.css"></head>
 <body>
 <header>
   
@@ -353,7 +357,7 @@ main, #main, #chat-pane { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
       </div>
     </div>
   </div>
-  <aside id="side"><div class="arden" id="arden-caricature" data-state="idle" data-label="idle" style="width:min(300px,calc(100% - 24px));margin:12px auto"><img src="/static/assets/arden-moogle.webp" alt="Arden, Moogle portrait"><span class="ring"></span><span class="badge badge-idle">IDLE</span></div>
+  <aside id="side"><div class="arden arden-rpg" id="arden-caricature" data-state="idle" data-label="idle" style="width:min(300px,calc(100% - 24px));margin:12px auto" role="img" aria-label="Arden in her little house: coffee at her table when idle, typing at her desk while working"><canvas id="arden-rpg-canvas" width="240" height="180"></canvas><span class="ring"></span><span class="badge badge-idle">IDLE</span></div>
     <div id="side-tabs">
       <button id="tab-approvals" class="active" type="button">Approvals<span class="tab-count" id="tab-approvals-count">0</span></button>
       <button id="tab-catalog" type="button">Catalog<span class="tab-count" id="tab-catalog-count"></span></button>
@@ -469,7 +473,7 @@ function el(tag, cls, text) {
   if (text !== undefined && text !== null) d.textContent = text;
   return d;
 }
-function scrollDown() { logEl.scrollTop = logEl.scrollHeight; }
+function scrollDown(force) { const near = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 140; if (force || near) logEl.scrollTop = logEl.scrollHeight; }
 function fmtSeconds(s) {
   s = Math.max(0, Math.round(s));
   const m = Math.floor(s / 60);
@@ -494,12 +498,12 @@ async function checkHealth() {
     const j = await r.json();
     serverUp = true;
     bannerEl.classList.remove('show');
-    const ollamaOk = j.ollama === 'ok';
-    healthDot.className = ollamaOk ? 'green' : 'amber';
-    healthEl.className = ollamaOk ? 'ok' : 'warn';
-    healthText.textContent = ollamaOk
-      ? 'online · Ollama ok' + (j.version ? ' · v' + j.version : '')
-      : 'online · Ollama unavailable';
+    const antevilOk = j.antevil === 'ok';
+    healthDot.className = antevilOk ? 'green' : 'amber';
+    healthEl.className = antevilOk ? 'ok' : 'warn';
+    healthText.textContent = antevilOk
+      ? 'online · antevil ok' + (j.version ? ' · v' + j.version : '')
+      : 'online · antevil unavailable';
     if (j.backend_state) healthText.textContent += ' · ' + j.backend_state;
     const cat = j.catalog || {};
     const py = cat.python != null ? cat.python : '—';
@@ -874,7 +878,16 @@ function renderCatalog() {
 /* ================= chat / streaming ================= */
 function handleStreamEvent(obj) {
   if (!obj || typeof obj !== 'object') return;
-  if (obj.type === 'token') {
+  /* RPG scene acts out real stream activity (thinking/tool/status/token). */
+  try { window.dispatchEvent(new CustomEvent('arden-activity', { detail: { kind: obj.type, tool: obj.tool || '' } })); } catch (e) { /* scene optional */ }
+  if (obj.type === 'thinking' || obj.type === 'tool_call' || obj.type === 'status' || obj.type === 'model') {
+    let th = document.getElementById('thinking-stream');
+    if (!th) { th = el('div','thinking',''); th.id='thinking-stream'; logEl.appendChild(th); }
+    if (th.textContent === '…') th.textContent = '';
+    th.textContent += (obj.text || obj.message || obj.tool || '') + (obj.type === 'thinking' ? '' : '\n');
+    scrollDown();
+  } else if (obj.type === 'token') {
+    const th0 = document.getElementById('thinking-stream'); if (th0 && !currentArden) { /* keep thoughts visible above reply */ }
     if (!currentArden) {
       currentArden = el('div', 'msg arden streaming', '');
       logEl.appendChild(currentArden);
@@ -913,6 +926,8 @@ async function sendChat(message, opts) {
   stopBtn.hidden = false;
   inputEl.disabled = true;
   currentArden = null;
+  const oldTh = document.getElementById('thinking-stream'); if (oldTh) oldTh.removeAttribute('id');
+  const thEl = el('div','thinking','…'); thEl.id='thinking-stream'; logEl.appendChild(thEl); scrollDown();
   aborter = new AbortController();
   const model = document.getElementById('model').value;
   let turnDone = false;
@@ -1480,5 +1495,6 @@ logEl.appendChild(el('div', 'sys', 'Arden browser UI v2.10.0. Everything runs on
 })();
 
 </script>
+<script src="/static/assets/arden-rpg-scene.js"></script>
 </body>
 </html>

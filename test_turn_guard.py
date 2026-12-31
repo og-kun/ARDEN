@@ -6,7 +6,7 @@ Prints PASS/FAIL per test and exits non-zero on any failure.
 
 Unit tests exercise server.turn_guard directly (stdlib only).
 API tests boot a real uvicorn on 127.0.0.1:18765 with the same
-stubbed Ollama transport as test_server.py, so a real chat turn
+stubbed Antevil transport as test_server.py, so a real chat turn
 can go stale and be cleared through the REST endpoints. A real
 turn is parked by starting a write that waits on an approval;
 with a 1 s test threshold it counts as stuck almost at once.
@@ -246,7 +246,7 @@ def test_config_threshold_env_and_clamp():
 
 # ---------------------------------------------------------------- API tests
 # Same harness as test_server.py: a real uvicorn on 127.0.0.1:18765
-# with the Ollama transport stubbed, so real chat turns run.
+# with the Antevil transport stubbed, so real chat turns run.
 
 
 def _api_test_imports():

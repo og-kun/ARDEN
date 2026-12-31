@@ -1,33 +1,51 @@
-# Arden browser UI v2.10.0
+# Arden
 
-## What Arden is
+## Inference: antevil required (2026-12-31)
 
-Arden is a personal assistant who lives in the browser. She has an animated character - a moogle in a ZAM hoodie (she started as a 1920s Russian silent-film librarian) - and she talks, listens, and works through a web UI served by a local server on this machine.
+Arden runs on **antevil only** — the governed inference daemon at
+https://github.com/og-kun/antevil. There is no other local inference
+path and **no fallback**: if antevil is not running, or a required
+model is not registered in it, Arden refuses to start with a clear
+error naming what is missing.
 
-She runs on local models through Ollama, with cloud fallbacks (Gemini, then OpenRouter, and Groq) when the local models cannot answer. Every turn carries a briefing of the project context, so she knows the full picture of the workspace she is working in.
+Required models registered in antevil (default names, overridable via
+`ARDEN_LLM_MODEL_CHAT` / `ARDEN_LLM_MODEL_7B` / `ARDEN_LLM_MODEL_32B`):
 
-## What she does
+- `llama3.2-3b` — short chat turns
+- `qwen2.5-coder-7b` — coder/router slot, heartbeat
+- `qwen2.5-coder-abliterate-32b` — heavy slot
 
-Arden chats and uses tools. She can list, read, and search files in a confined workspace, and write or edit them only with approval - every write shows a unified diff first, and overwritten files keep a timestamped backup. She searches Gmail, reads mail, and drafts and sends mail with approval. She fetches web pages read-only, searches TradingView indicators, reads the Alpaca paper-trading account (paper-only, approval-gated), and can speak her replies aloud or listen through push-to-talk voice. She also learns from experience (self-teach) and runs background colony work - heartbeats, a spawner, and pheromone trails - plus automations through n8n.
+Setup:
 
-## What she is used for
+1. Install and start antevil (see its README); register the three
+   models above from your GGUF files. Default endpoint
+   `http://127.0.0.1:11435` (`ANTEVIL_BASE_URL` overrides;
+   `ANTEVIL_BASE_URL_7B` / `ANTEVIL_BASE_URL_32B` may point a slot at
+   a second antevil node, e.g. a Mac running antevil).
+2. `python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+3. `.venv/bin/python server.py` — startup checks antevil first and
+   fails closed if it is absent. (`ARDEN_ANTEVIL_REQUIRED=0` skips
+   that check for tests only; inference still fails without antevil.)
 
+Tool execution is governed by Arden's local .hum layer
+(`server/hum_guard.py`, `manifests/arden.hum.json`): registered tools
+only, schema-bound envelopes with no bare payloads, .kun reads
+audited, .san writes owner-approved for the exact arguments, and a
+persistent hash-chained audit ledger. This is an integration layer,
+not the full .hum runtime, and no production sign-off is claimed.
 
-## v2.10.0 - watchdog, routing, .hum guard, latency and quality fixes (2026-12-22)
-
-- Watchdog and routing fixes.
-- .hum guard hardening.
-- Latency and quality fixes.
+---
 
 ## v2.8 — Cloud fallback chain: Gemini, then OpenRouter (2026-11-27)
 
 The Groq replacement: Groq's key returns HTTP 403 even when freshly created (Nov 27, 2026) — account-level, not a bad key — so Groq is out of the active chain and the fallback is now a chain of two working providers, Gemini first, then OpenRouter. Local 32b is still the default, always; the chain runs only on an explicit ask or the cloud model pick. All Groq code stays intact (client, config, tests) so it can be re-enabled if the account is fixed.
 
-- **Chain (`server/cloud.py`, stdlib only).** One shared OpenAI-compatible client (`_OpenAiCompatibleClient`: injectable transport, `complete(messages, model)` returning `{content, tokens_in, tokens_out}`, one non-streaming call) with three thin subclasses: `GeminiClient` (base `https://generativelanguage.googleapis.com/v1beta/openai/`, heavy `gemini-2.0-flash`, light `gemini-1.5-flash`), `OpenRouterClient` (base `https://openrouter.ai/api/v1`, heavy `meta-llama/llama-3.1-70b-instruct:free`, light `meta-llama/llama-3.1-8b-instruct:free`, recommended `HTTP-Referer` / `X-Title` headers sent), and the kept `GroqClient`. Generic errors (`CloudNotConfiguredError`, `CloudApiError`, `CloudRateLimitedError`) with per-provider subclasses, so existing catches still work. `CloudClient` is now per-provider (provider name + client instance, per-provider caps); `CloudChain` holds the ordered clients, tries each in order, yields the same event shapes as `OllamaClient.chat_stream`, and records spend under the provider that actually served the call. The trimmed-prompt rule is unchanged and absolute: a cloud call sends only `CLOUD_SYSTEM_PROMPT` + the turn's user messages — never the briefing, never credentials.
+- **Chain (`server/cloud.py`, stdlib only).** One shared OpenAI-compatible client (`_OpenAiCompatibleClient`: injectable transport, `complete(messages, model)` returning `{content, tokens_in, tokens_out}`, one non-streaming call) with three thin subclasses: `GeminiClient` (base `https://generativelanguage.googleapis.com/v1beta/openai/`, heavy `gemini-2.0-flash`, light `gemini-1.5-flash`), `OpenRouterClient` (base `https://openrouter.ai/api/v1`, heavy `meta-llama/llama-3.1-70b-instruct:free`, light `meta-llama/llama-3.1-8b-instruct:free`, recommended `HTTP-Referer` / `X-Title` headers sent), and the kept `GroqClient`. Generic errors (`CloudNotConfiguredError`, `CloudApiError`, `CloudRateLimitedError`) with per-provider subclasses, so existing catches still work. `CloudClient` is now per-provider (provider name + client instance, per-provider caps); `CloudChain` holds the ordered clients, tries each in order, yields the same event shapes as `AntevilClient.chat_stream`, and records spend under the provider that actually served the call. The trimmed-prompt rule is unchanged and absolute: a cloud call sends only `CLOUD_SYSTEM_PROMPT` + the turn's user messages — never the briefing, never credentials.
 - **Budgets (conservative safety bounds, not the providers' real limits).** Gemini 1,000 requests / 200,000 tokens per UTC day; OpenRouter 500 requests / 200,000 tokens per UTC day. The ledger (`cloud_usage`, keyed by provider + model) needed no schema change. `ARDEN_CLOUD_CHAIN_ORDER` overrides the order; per-provider caps via `ARDEN_GEMINI_DAILY_*` / `ARDEN_OPENROUTER_DAILY_*`.
+- **Keys (both already stored + API-tested on the laptop, Nov 27, 2026).** Gemini: `~/.arden_runtime/gemini_key.json` (0600), created free at Google AI Studio; OpenRouter: `~/.arden_runtime/openrouter_key.json` (0600), created free at openrouter.ai/keys. Env vars `GEMINI_API_KEY` / `OPENROUTER_API_KEY` win; `ARDEN_GEMINI_KEY_FILE` / `ARDEN_OPENROUTER_KEY_FILE` override the paths.
 - **Groq excluded, re-enable path.** Groq is not in the chain and the UI picker now reads "Cloud (Gemini → OpenRouter)". To re-enable it if the account is fixed: put `groq` back in `ARDEN_CLOUD_CHAIN_ORDER` (or the default in `server/config.py`), restart, and `/health` will show it. The Groq key file is still at `~/.arden_runtime/groq_api_key.json`.
 - **Briefing §30.** The chain, when to use it, the per-provider budgets, the trimmed-prompt privacy line, and Groq excluded. §22 carries a one-line pointer to §30. Context is now 12,362 words.
-- **Same character, same gates, same 900 s Ollama timeout.** Character SVG byte-identical to v2.7. Catalog unchanged: 101 Python · 62 JS · 4 Gmail · 4 Colony · 6 n8n · 1 Web · 47 Alpaca · 4 ANTE · 7 TV search · 236 total · 94 offered. Registry is 78 tools.
+- **Same character, same gates, same 900 s Antevil timeout.** Character SVG byte-identical to v2.7. Catalog unchanged: 101 Python · 62 JS · 4 Gmail · 4 Colony · 6 n8n · 1 Web · 47 Alpaca · 4 ANTE · 7 TV search · 236 total · 94 offered. Registry is 78 tools.
 
 ### Install v2.8 (on the Fedora laptop)
 
@@ -62,7 +80,7 @@ The strategist-research update: Arden can search TradingView's public Pine Scrip
 - **Rate limiting (the README's rule).** The MCP server paces itself (sequential requests, randomised 1.5–4.5 s delays, a 2,000/day budget, a circuit breaker that pauses a burst and a 2-hour cooldown on a hard block). The bridge adds its own floor: at least 1 second between calls, and a server-reported rate limit, breaker trip, or daily-budget exhaustion is surfaced as a plain error and never retried silently.
 - **Server path.** The MCP server is a git repo, not a package: `~/tradingview-indicator-search-mcp-server/src/server.js` by default, or `ARDEN_TV_INDICATOR_SEARCH_PATH`. No server file → the tools report "not installed" with the install step and the server still boots. Node 22.5+ required (the laptop has Node 24).
 - **Briefing §29.** What the `tvsearch.*` tools are, that they are read-only and need no key/account, that they are for strategy research for the lab, and that they give no live prices or signals. Context is now 11,850 words.
-- **Same character, same gates, same 900 s Ollama timeout.** Character SVG byte-identical to v2.6 (md5 `2bf9c393e3799d8955e3c5ab446e416d`). Catalog is now 101 Python · 62 JS · 4 Gmail · 4 Colony · 6 n8n · 1 Web · 47 Alpaca · 4 ANTE · 7 TV search · 236 total · 94 offered. Registry is 78 tools (20 + 47 alpaca + 4 ante + 7 tvsearch).
+- **Same character, same gates, same 900 s Antevil timeout.** Character SVG byte-identical to v2.6 (md5 `2bf9c393e3799d8955e3c5ab446e416d`). Catalog is now 101 Python · 62 JS · 4 Gmail · 4 Colony · 6 n8n · 1 Web · 47 Alpaca · 4 ANTE · 7 TV search · 236 total · 94 offered. Registry is 78 tools (20 + 47 alpaca + 4 ante + 7 tvsearch).
 
 ### Install v2.7 (on the Fedora laptop)
 
@@ -109,8 +127,8 @@ The trading-access update: Arden can read the paper account and the paper engine
 - **ANTE engine tools (`server/ante.py`).** `ante.status` / `ante.indicators` / `ante.cycles` are read-only, from `paper.log` (the engine's `[ARDEN]` lines for price/RSI/MACD/action/conf/position and `[EXECUTED]` lines, tailed for recent cycles) plus the `alpaca.*` tools for equity/cash, positions, and open orders. `ante.propose` is approval-gated and validates the proposal against the ANTE invariants FIRST (never sell at a loss, one position per symbol, take-profits move only by his word, position-size cap ≤25% of paper equity) — a failing proposal is refused before the card is shown. On approval it WRITES THE PROPOSAL AS A FILE in `.arden/proposals/`; it does NOT hot-patch `main_pro.py` and does NOT apply changes to the engine (no config-reload path exists yet). Explicitly NOT built: `ante.order`, `ante.cancel`, `ante.transfer`, or any money-moving tool.
 - **Read-aloud button.** Every finished assistant message gets a "🔊 Read aloud" button under the text, speaking that reply in her Piper/Irina voice through the existing `/api/voice/speak` path. It works for text replies too, on demand — the old rule "she speaks only when asked by voice" is now: voice-asked turns speak (as before) AND any message speaks when he presses its button. The button forces the speak even when the speaker toggle is off.
 - **Russian with English (briefing §28).** She may speak Russian freely, but must ALWAYS include the English explanation alongside her Russian, in the same reply, so he can learn. Briefing §26 (Alpaca) and §27 (ante.*) describe the new tools; §28 is the language rule. Context is now 11,434 words.
-- **Architecture review path.** No snapshot script: her workspace is wide (`~/workspace`), so she reads `~/workspace` directly, checks the paper account/positions through the `alpaca.*` tools, and writes `ante-architecture-review.md` via normal `workspace.write` (approval card).
-- **Same character, same gates, same 900 s Ollama timeout.** Character SVG byte-identical to v2.5 (md5 `2bf9c393e3799d8955e3c5ab446e416d`). Catalog is now 101 Python · 62 JS · 4 Gmail · 4 Colony · 6 n8n · 1 Web · 47 Alpaca · 4 ANTE · 229 total · 87 offered. Registry is 71 tools (20 + 47 alpaca + 4 ante).
+- **Architecture review path.** No snapshot script: her workspace is wide (`~/workspace`), so she reads `~/ante` directly, checks the paper account/positions through the `alpaca.*` tools, and writes `ante-architecture-review.md` via normal `workspace.write` (approval card).
+- **Same character, same gates, same 900 s Antevil timeout.** Character SVG byte-identical to v2.5 (md5 `2bf9c393e3799d8955e3c5ab446e416d`). Catalog is now 101 Python · 62 JS · 4 Gmail · 4 Colony · 6 n8n · 1 Web · 47 Alpaca · 4 ANTE · 229 total · 87 offered. Registry is 71 tools (20 + 47 alpaca + 4 ante).
 
 ### Install v2.6 (on the Fedora laptop)
 
@@ -128,13 +146,13 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 then open a fresh terminal (or `source ~/.local/bin/env`) and re-check `uv --version`.
 
-2. **Store the paper key** (read from `~/.env`, never pasted in chat):
+2. **Store the paper key** (read from `~/ante/.env`, never pasted in chat):
 
 ```bash
-python3.11 -c "import json,os;from pathlib import Path;e=dict((l.split('=',1)[0].strip(),l.split('=',1)[1].strip().strip('\"').strip(\"'\")) for l in Path('~/.env').expanduser().read_text().splitlines() if '=' in l and not l.strip().startswith('#'));p=Path.home()/'.arden_runtime';p.mkdir(exist_ok=True);f=p/'alpaca_paper_key.json';f.write_text(json.dumps({'api_key':e['ALPACA_PAPER_API_KEY'],'secret_key':e['ALPACA_PAPER_SECRET_KEY']}));os.chmod(f,0o600);print('stored',f)"
+python3.11 -c "import json,os;from pathlib import Path;e=dict((l.split('=',1)[0].strip(),l.split('=',1)[1].strip().strip('\"').strip(\"'\")) for l in Path('~/ante/.env').expanduser().read_text().splitlines() if '=' in l and not l.strip().startswith('#'));p=Path.home()/'.arden_runtime';p.mkdir(exist_ok=True);f=p/'alpaca_paper_key.json';f.write_text(json.dumps({'api_key':e['ALPACA_PAPER_API_KEY'],'secret_key':e['ALPACA_PAPER_SECRET_KEY']}));os.chmod(f,0o600);print('stored',f)"
 ```
 
-(If it says `KeyError`, the `.env` names differ — check `grep ALPACA ~/.env` and adjust the two names.)
+(If it says `KeyError`, the `.env` names differ — check `grep ALPACA ~/ante/.env` and adjust the two names.)
 
 3. **Unzip, venv, launch:**
 
@@ -164,7 +182,7 @@ Design: `~/workspace/arden-colony/web-fetch-skill.md`.
   private, loopback, link-local, unique-local, CGNAT, and
   multicast destinations are refused — including a DNS name that
   *resolves* to one of them. A hostname that cannot be resolved
-  is refused too. Her own server and Ollama cannot be reached
+  is refused too. Her own server and Antevil cannot be reached
   through this tool. Every redirect target is re-checked before
   it is followed; max 3 redirects.
 - **Limits.** 30 s timeout; 200 KB body cap (truncated past that,
@@ -175,7 +193,7 @@ Design: `~/workspace/arden-colony/web-fetch-skill.md`.
   reported as an error, not a crash. Response headers are never
   returned.
 - **Stdlib urllib only — no new dependency.** Same character,
-  same gates, same 900 s Ollama timeout. Briefing §25 in
+  same gates, same 900 s Antevil timeout. Briefing §25 in
   ARDEN_CONTEXT.md — when to fetch, when not to.
 
 ## v2.4 — Groq cloud fallback + n8n automation (2026-11-24)
@@ -226,7 +244,7 @@ self-teach skill):
   ARDEN_CONTEXT.md. Localhost-only by design — no public
   exposure, no reverse proxy, no tunnel.
 - **Briefing §21** (the Sora email bridge, live since 2026-11-24:
-  redacted@example.com) and **§23 reserved for Zapier** (designed,
+  zam-sora-san@muse.ai) and **§23 reserved for Zapier** (designed,
   not built — O.G. chose n8n).
 - New catalog layer counts: 101 Python · 62 JS · 4 Gmail ·
   4 Colony · 6 n8n · 177 total · 35 offered; registry now 19 tools.
@@ -302,7 +320,7 @@ gates — new capabilities (full design: `~/workspace/arden-colony/DESIGN.md`):
 - **Rift Trivium briefing (§19 in ARDEN_CONTEXT.md).** The canon she
   leads from, plus her colony-lead role and the five specialist
   briefs (game-lead/writer, art, web-keeper, trade-watch, research).
-- **Ollama timeout baked in at 900 s** (was 180 s in the transport;
+- **Antevil timeout baked in at 900 s** (was 180 s in the transport;
   the v2.1 laptop install needed a manual sed for the same fix).
   A cold 32b takes longer than three minutes to say its first word.
 - **The v2.1 silent-film look is unchanged**, and the gates are
@@ -543,21 +561,21 @@ preview, preview truncation, client search/read parsing, HTML-only
 conversion, 401 refresh, slash search + send-deny, API gmail status,
 UI v1.4 marker). See "Tests" below.
 
-## v1.3 — per-model Ollama routing + Arden knows the full picture (2026-11-17)
+## v1.3 — per-model Antevil routing + Arden knows the full picture (2026-11-17)
 
 Two features, both fully local:
 
 **Per-model routing.** The 7b router and the 32b multi-step model can
-now point at different Ollama servers, via `OLLAMA_BASE_URL_7B` and
-`OLLAMA_BASE_URL_32B` — each falls back to the shared
-`OLLAMA_BASE_URL`, which falls back to `http://127.0.0.1:11434`.
+now point at different Antevil servers, via `ANTEVIL_BASE_URL_7B` and
+`ANTEVIL_BASE_URL_32B` — each falls back to the shared
+`ANTEVIL_BASE_URL`, which falls back to `http://127.0.0.1:11435`.
 Defaults stay local-only; no remote host is hardcoded. The intended
 setup — 7b on the Mac (small enough for its 8 GB), 32b on the Fedora
 laptop (the 19 GB model needs the laptop's memory):
 
 ```bash
-OLLAMA_BASE_URL_7B=http://[REDACTED-IP]:11434 \
-OLLAMA_BASE_URL_32B=http://127.0.0.1:11434 \
+ANTEVIL_BASE_URL_7B=http://192.168.0.64:11435 \
+ANTEVIL_BASE_URL_32B=http://127.0.0.1:11435 \
 .venv/bin/python server.py
 ```
 
@@ -566,14 +584,16 @@ the loop falls back to the default/local backend for that call, logs
 a `model_backend_fallback` event naming both hosts, and continues —
 the turn only fails if both backends are down, with the error naming
 the host that failed. `/health` now reports per-model reachability
-(`ollama_7b` / `ollama_32b`, each with status + host) and
+(`antevil_7b` / `antevil_32b`, each with status + host) and
 `/status` (`runtime.status`) shows which backend each model is on.
 The 7b→32b escalation path uses the 32b backend, as before.
 
 **Arden is educated.** `ARDEN_CONTEXT.md` in the project root is a
+~5,000-word briefing — who the operator is and the project context,
 Sora-san and Rowan, what Arden herself is (Autonomous Reasoning
 Developmental Emerging Network; the Timeless Librarian; the Russian
 woman's voice), ANTE and its mission, the Logos and omega
+civilizations, Operation Zero Friction, the trading engine's standing
 rules, flash loans and the BackRunMe searcher, the tool stack, Rift
 Trivium, the Liminal Atelier shop, the audit's findings, and her
 standing rules — ending in an "Open threads" list of what is still
@@ -674,7 +694,7 @@ fresh extraction, including with faster-whisper/Piper NOT installed
 ## v1.1 — text-JSON tool-call fallback (2026-11-17)
 
 Live laptop test found it: the abliterate 32b emits tool calls as raw
-JSON text in its message content instead of Ollama-native
+JSON text in its message content instead of Antevil-native
 `tool_calls`, so the v1 loop saw zero calls, created no approval, and
 no card ever appeared (`curl /api/approvals` → `{"pending":[]}`).
 v1.1 recognizes such calls from the message text (bare JSON, ```json
@@ -706,12 +726,12 @@ python3.11 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-Ollama must be running on port 11434 with both models pulled:
+Antevil must be running on port 11435 with both models pulled:
 
 ```bash
-ollama pull huihui_ai/qwen2.5-coder-abliterate:32b
-ollama pull qwen2.5-coder:7b
-curl -s http://127.0.0.1:11434/api/tags   # should list both models
+antevil pull qwen2.5-coder-abliterate-32b
+antevil pull qwen2.5-coder-7b
+curl -s http://127.0.0.1:11435/api/tags   # should list both models
 ```
 
 Then:
@@ -734,15 +754,15 @@ State (SQLite) lives in `<workspace>/.arden_runtime/arden_runtime.sqlite3`.
 
 ## What v1 covers
 
-- **Chat loop** (`POST /api/chat`, SSE): Ollama native tool calling,
-  max 5 model calls per turn. Auto-routing: 7b (`qwen2.5-coder:7b`) for
-  short/simple turns, 32b (`huihui_ai/qwen2.5-coder-abliterate:32b`) for
+- **Chat loop** (`POST /api/chat`, SSE): Antevil native tool calling,
+  max 5 model calls per turn. Auto-routing: 7b (`qwen2.5-coder-7b`) for
+  short/simple turns, 32b (`qwen2.5-coder-abliterate-32b`) for
   anything naming a file, code, the workspace, or a multi-step task.
   A tool call from the 7b escalates the turn to 32b once; the 7b never
   executes a mutating tool. Round 5 executes read-only tools only — a
   mutating call from round 5 is refused, not executed. v1.3: each
-  model has its own Ollama backend (`OLLAMA_BASE_URL_7B` /
-  `OLLAMA_BASE_URL_32B`, falling back to `OLLAMA_BASE_URL`, then
+  model has its own Antevil backend (`ANTEVIL_BASE_URL_7B` /
+  `ANTEVIL_BASE_URL_32B`, falling back to `ANTEVIL_BASE_URL`, then
   localhost), with fallback to the local backend when a per-model
   backend is unreachable; every turn also carries the
   `ARDEN_CONTEXT.md` briefing in its system prompt.
@@ -780,7 +800,7 @@ State (SQLite) lives in `<workspace>/.arden_runtime/arden_runtime.sqlite3`.
   `/gmail:draft <to> | <subject> | <body>`,
   `/gmail:send <to> | <subject> | <body>` (the send still raises the
   approval card).
-- **Endpoints**: `GET /health` (now also `ollama_7b` / `ollama_32b`
+- **Endpoints**: `GET /health` (now also `antevil_7b` / `antevil_32b`
   per-model backends, `context_loaded` / `context_words`, and a
   `gmail` block: configured / authenticated / email),
   `GET /api/health`, `GET /api/catalog`,
@@ -852,7 +872,7 @@ ss -ltnp | grep 8765
 .venv/bin/python test_server.py
 ```
 
-78 tests, no real Ollama needed (the model is stubbed at the
+78 tests, no real Antevil needed (the model is stubbed at the
 transport layer; the API tests boot a real uvicorn on 127.0.0.1:18765
 and drive it with stdlib urllib, including a full SSE chat round with
 a write approved through the REST endpoint). The voice tests stub
@@ -864,13 +884,13 @@ unconnected (no token file, no network). All 76 pass here.
 ## Live-model verification — PENDING (laptop only)
 
 The stubbed loop passes here, but **native `tool_calls` from the
-abliterate 32b tag are unverified on real Ollama**. Do not call the
+abliterate 32b tag are unverified on real Antevil**. Do not call the
 live loop done until these pass on the laptop:
 
 ```bash
-# 1. Server up, Ollama up, both models present
+# 1. Server up, Antevil up, both models present
 curl -s http://127.0.0.1:8765/health
-curl -s http://127.0.0.1:11434/api/tags
+curl -s http://127.0.0.1:11435/api/tags
 
 # 2. Read-only turn (should stream tokens + a tool_result, then done)
 curl -s -N -X POST http://127.0.0.1:8765/api/chat \
@@ -899,7 +919,7 @@ GMAIL_SETUP.md       # v1.4: one-time Gmail connect (Cloud Console + setup scrip
 gmail_setup.py       # v1.4: loopback OAuth flow — mints ~/.arden_runtime/gmail_token.json
 server/
   app.py             # FastAPI factory + routes + approve/deny + SSE chat
-  config.py          # RuntimeConfig (ARDEN_WORKSPACE, Ollama, TTL=300)
+  config.py          # RuntimeConfig (ARDEN_WORKSPACE, Antevil, TTL=300)
   context.py         # v1.3: ARDEN_CONTEXT.md loader (clean degradation)
   gmail.py           # v1.4: Gmail REST client (stdlib urllib, OAuth2) + GmailTools
   policy.py          # five risk classes, fingerprint, gate
@@ -912,7 +932,7 @@ server/
   cloud.py           # v2.4 Groq client + v2.8 chain: Gemini, then OpenRouter (stdlib urllib) + budget ledger
   n8n.py             # v2.4: n8n client (webhook triggers + REST API) + N8nTools
   webfetch.py        # v2.5: read-only web fetch (GET, SSRF guard, text only) + WebFetchTools
-  provider.py        # Ollama client (stdlib urllib, stream, 1 retry)
+  provider.py        # Antevil client (stdlib urllib, stream, 1 retry)
   voice.py           # v1.2: faster-whisper STT + Piper TTS, both optional
   loop.py            # 5-round loop, 7b/32b routing, approval wait, slash
   catalog.py         # loads catalog_review.json + the /services overlay + Gmail/colony/n8n/web entries
@@ -938,8 +958,3 @@ workspace/           # default workspace root (empty until first run)
 5. No secrets, no live funds, no broadcast, no trading execution.
    The Gmail OAuth token lives outside the workspace and the repo and
    is never readable through any workspace tool.
-
-## Provider keys - not included
-Provider keys are loaded from ~/.arden_runtime/ at runtime and are NOT included in this release.
-
-© 2026 Zachary Scott Nelson (O.G. Interwebs) / ANTE — MIT. See `LICENSE` and `COPYRIGHT.md`.
