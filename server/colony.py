@@ -487,6 +487,7 @@ class HeartbeatService:
         self.last_cycle: dict | None = None
         self.cycles_run = 0
         self.cycles_skipped = 0
+        self._next_due: float | None = None
 
     # ---- configuration -------------------------------------------------
 
@@ -516,6 +517,10 @@ class HeartbeatService:
             "cycles_run": self.cycles_run,
             "cycles_skipped": self.cycles_skipped,
             "last_cycle": self.last_cycle,
+            "next_cycle_in_seconds": (
+                max(0, round(self._next_due - time.monotonic()))
+                if self._next_due is not None else None
+            ),
             "inventory_roots": [str(p) for p in self.inventory_roots()],
         }
 
@@ -541,7 +546,15 @@ class HeartbeatService:
             thread.join(timeout=5)
 
     def _run_loop(self) -> None:
-        while not self._stop.wait(timeout=self.interval_seconds):
+        # First cycle soon after boot (5 min max) instead of a full
+        # interval later, so a restart doesn't silence her for 30 min;
+        # steady state is one cycle per interval after that.
+        delay = min(self.interval_seconds, 300)
+        while True:
+            self._next_due = time.monotonic() + delay
+            if self._stop.wait(timeout=delay):
+                break
+            delay = self.interval_seconds
             if not self.enabled:
                 continue
             try:
@@ -598,7 +611,7 @@ class HeartbeatService:
                 restarted = True
                 time.sleep(2)
                 local = code("http://127.0.0.1:8000/")
-            public = code("https://example.com/")
+            public = code("https://oginterwebs.com/")
             self.ledger.leave(who="arden:heartbeat", where="heartbeat", what=f"website check: local={local} public={public} restarted={restarted}", next_step="none if 200/200")
         except Exception:
             pass
@@ -625,13 +638,13 @@ class HeartbeatService:
     def _rotate_signal_seed(self) -> None:
         try:
             import subprocess, datetime, re
-            idx = Path.home() / "site" / "index.html"
+            idx = Path.home() / "oginterwebs" / "index.html"
             today = datetime.date.today().isoformat()
             text = idx.read_text(errors="ignore")
             m = re.search(r"day:\s*(\d{4}-\d{2}-\d{2})", text)
             if m and m.group(1) == today:
                 return
-            script = Path.home() / "site" / "rotate_signal.py"
+            script = Path.home() / "oginterwebs" / "rotate_signal.py"
             if not script.is_file():
                 return
             subprocess.run(["python3", str(script)], capture_output=True, text=True, timeout=60)
