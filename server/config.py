@@ -150,10 +150,12 @@ MAX_ROUNDS = 5
 MAX_READ_BYTES = 65536
 MAX_SEARCH_RESULTS = 100
 MAX_TOOL_OUTPUT_CHARS = 6000
-# Antevil budget: the 32B slot at ctx 32768 measured 43.3GB RSS
-# (2026-12-31), over antevil's 24GB budget. Default ctx 8192 keeps
-# every slot inside budget; raise only with a bigger antevil budget.
-NUM_CTX = 8192
+# 32B slot ctx: Arden's briefing alone is ~19k tokens, so the heavy
+# slot needs 32768. Measured RSS 43.3GB at that ctx (2026-12-31);
+# antevil's Fedora budget is set to cover it (44GB). The 7B/chat
+# slots run at 8192 (loop.py). Do not lower without trimming the
+# briefing, or every heavy turn fails upstream.
+NUM_CTX = 32768
 STATE_DIR_NAME = ".arden_runtime"
 DB_FILE_NAME = "arden_runtime.sqlite3"
 
