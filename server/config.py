@@ -254,7 +254,11 @@ class RuntimeConfig:
     tvsearch_server_path: str = ""
     # Heartbeat / colony (v2.2).
     heartbeat_minutes: int = HEARTBEAT_MINUTES
-    heartbeat_deadline_seconds: int = 180
+    # 600 like chat: a heartbeat that tries a mutating tool escalates
+    # 7b->32b, which cannot finish inside 180s on CPU (observed
+    # 2026-12-31: watchdog force-freed at 190s, cycle never recorded).
+    # Chat still preempts heartbeat, so a long cycle never blocks Zach.
+    heartbeat_deadline_seconds: int = 600
     chat_deadline_seconds: int = 600
     tool_deadline_seconds: int = 600
     heartbeat_enabled: bool = HEARTBEAT_ENABLED
