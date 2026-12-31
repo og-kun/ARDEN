@@ -309,8 +309,8 @@ main, #main, #chat-pane { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 }
 
 </style>
-<link rel="stylesheet" href="/static/assets/arden-caricature.css">
-<link rel="stylesheet" href="/static/assets/arden-rpg-scene.css"></head>
+<link rel="stylesheet" href="/static/assets/arden-caricature.css?v=202612310218">
+<link rel="stylesheet" href="/static/assets/arden-rpg-scene.css?v=202612310218"></head>
 <body>
 <header>
   
@@ -441,7 +441,9 @@ function setArdenState() {
   else if (Array.from(shownApprovals.values()).some(function (v) { return !v.decided; })) s = 'approval';
   else if (busy) s = 'thinking';
   const mapped = s === 'approval' ? 'awaiting' : s; charEl.dataset.state = mapped; charEl.dataset.label = mapped;
-  charEl.setAttribute('data-state', s);
+  /* Keep the 5s badge poll from stomping local listening/speaking/
+     awaiting/thinking states back to the server badge. */
+  if (window.__ardenSetLocalBusy) window.__ardenSetLocalBusy(s !== 'idle');
 }
 
 /* ================= voice state (v1.2) ================= */
@@ -884,7 +886,7 @@ function handleStreamEvent(obj) {
     let th = document.getElementById('thinking-stream');
     if (!th) { th = el('div','thinking',''); th.id='thinking-stream'; logEl.appendChild(th); }
     if (th.textContent === '…') th.textContent = '';
-    th.textContent += (obj.text || obj.message || obj.tool || '') + (obj.type === 'thinking' ? '' : '\n');
+    th.textContent += (obj.text || obj.message || obj.tool || (obj.model ? 'model: ' + obj.model : '')) + (obj.type === 'thinking' ? '' : '\n');
     scrollDown();
   } else if (obj.type === 'token') {
     const th0 = document.getElementById('thinking-stream'); if (th0 && !currentArden) { /* keep thoughts visible above reply */ }
@@ -899,7 +901,8 @@ function handleStreamEvent(obj) {
     if (obj.approval) showApproval(obj.approval);
   } else if (obj.type === 'tool_result') {
     const label = obj.tool ? String(obj.tool) : 'tool';
-    const res = obj.result !== undefined ? (typeof obj.result === 'string' ? obj.result : JSON.stringify(obj.result, null, 2)) : '';
+    let res = obj.result !== undefined ? (typeof obj.result === 'string' ? obj.result : JSON.stringify(obj.result, null, 2)) : '';
+    if (res.length > 4096) res = res.slice(0, 4096) + '\n\u2026 [truncated ' + (res.length - 4096) + ' chars]';
     const det = el('details', 'tool'); det.appendChild(el('summary', '', label)); if (res) det.appendChild(el('div', 'result', res)); logEl.appendChild(det);
     scrollDown();
   } else if (obj.type === 'error') {
@@ -1495,6 +1498,6 @@ logEl.appendChild(el('div', 'sys', 'Arden browser UI v2.10.0. Everything runs on
 })();
 
 </script>
-<script src="/static/assets/arden-rpg-scene.js"></script>
+<script src="/static/assets/arden-rpg-scene.js?v=202612310312"></script>
 </body>
 </html>
