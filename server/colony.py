@@ -487,6 +487,8 @@ class HeartbeatService:
         self.last_cycle: dict | None = None
         self.cycles_run = 0
         self.cycles_skipped = 0
+        self.last_error: str | None = None
+        self._next_due: float | None = None
 
     # ---- configuration -------------------------------------------------
 
@@ -516,6 +518,11 @@ class HeartbeatService:
             "cycles_run": self.cycles_run,
             "cycles_skipped": self.cycles_skipped,
             "last_cycle": self.last_cycle,
+            "last_error": self.last_error,
+            "next_cycle_in_seconds": (
+                max(0, round(self._next_due - time.monotonic()))
+                if self._next_due is not None else None
+            ),
             "inventory_roots": [str(p) for p in self.inventory_roots()],
         }
 
@@ -541,13 +548,24 @@ class HeartbeatService:
             thread.join(timeout=5)
 
     def _run_loop(self) -> None:
-        while not self._stop.wait(timeout=self.interval_seconds):
+        # First cycle soon after boot (5 min max) instead of a full
+        # interval later, so a restart doesn't silence her for 30 min;
+        # steady state is one cycle per interval after that.
+        delay = min(self.interval_seconds, 300)
+        while True:
+            self._next_due = time.monotonic() + delay
+            if self._stop.wait(timeout=delay):
+                break
+            delay = self.interval_seconds
             if not self.enabled:
                 continue
             try:
                 self.run_cycle_once()
-            except Exception:
-                # A failed cycle must never kill the heartbeat thread.
+            except Exception as exc:
+                # A failed cycle must never kill the heartbeat thread,
+                # but it must not fail silently either.
+                with self._lock:
+                    self.last_error = f"{type(exc).__name__}: {exc}"
                 continue
 
     # ---- one cycle -------------------------------------------------------
@@ -568,7 +586,7 @@ class HeartbeatService:
             self.cycles_skipped += 1
             return {"ok": False, "skipped": "a chat turn is running"}
         try:
-            return self._cycle_locked()
+            return self._cycle_locked(handle.cancel)
         finally:
             self.turn_guard.release(handle)
 
@@ -577,9 +595,10 @@ class HeartbeatService:
             import subprocess, time
             r = subprocess.run(["pgrep", "-f", "alpaca|trading_bot|nexus_apex"], capture_output=True, text=True, timeout=10)
             alive = r.returncode == 0 and bool(r.stdout.strip())
-            logs = list((Path.home() / "Z/ANTE/logs").glob("*.log"))
+            log_dir = os.environ.get("ARDEN_TRADING_LOG_DIR", "")
+            logs = list(Path(log_dir).glob("*.log")) if log_dir else []
             age_h = round((time.time() - max(f.stat().st_mtime for f in logs)) / 3600, 1) if logs else None
-            self.ledger.leave(who="arden:heartbeat", where="heartbeat", what=f"trading-bot check: process={alive} newest_log_age_h={age_h}", next_step="report only; no orders without Zach")
+            self.ledger.leave(who="arden:heartbeat", where="heartbeat", what=f"trading-bot check: process={alive} newest_log_age_h={age_h}", next_step="report only; no orders without owner approval")
         except Exception:
             pass
 
@@ -594,11 +613,12 @@ class HeartbeatService:
             local = code("http://127.0.0.1:8000/")
             restarted = False
             if local != 200:
-                subprocess.run(["systemctl", "--user", "restart", "ante-press"], capture_output=True, text=True, timeout=30)
+                subprocess.run(["systemctl", "--user", "restart", os.environ.get("ARDEN_SITE_SERVICE", "ante-press")], capture_output=True, text=True, timeout=30)
                 restarted = True
                 time.sleep(2)
                 local = code("http://127.0.0.1:8000/")
-            public = code("https://example.com/")
+            site_url = os.environ.get("ARDEN_PUBLIC_SITE_URL", "")
+            public = code(site_url) if site_url else "unconfigured"
             self.ledger.leave(who="arden:heartbeat", where="heartbeat", what=f"website check: local={local} public={public} restarted={restarted}", next_step="none if 200/200")
         except Exception:
             pass
@@ -607,7 +627,7 @@ class HeartbeatService:
         try:
             import json, urllib.request
             parts = []
-            for repo in ["og-kun/hum", "og-kun/ANTE-Terminal", "og-kun/SIGNAL_SENTINEL"]:
+            for repo in [r for r in os.environ.get("ARDEN_PUBLIC_REPOS", "").split(",") if r]:
                 try:
                     req = urllib.request.Request(f"https://api.github.com/repos/{repo}/commits?per_page=1", headers={"User-Agent": "arden-heartbeat"})
                     data = json.load(urllib.request.urlopen(req, timeout=8))
@@ -615,30 +635,34 @@ class HeartbeatService:
                 except Exception:
                     parts.append(f"{repo}@unreachable")
             try:
-                yt = urllib.request.urlopen("https://www.youtube.com/@O.G.Interwebs", timeout=8).status
+                yt_url = os.environ.get("ARDEN_YOUTUBE_URL", "")
+                yt = urllib.request.urlopen(yt_url, timeout=8).status if yt_url else "unconfigured"
             except Exception:
                 yt = 0
-            self.ledger.leave(who="arden:heartbeat", where="heartbeat", what="public check: github " + "; ".join(parts) + f" youtube={yt}; email pending Gmail not configured; facebook pending no configured access", next_step="read newest arden/learning digest; report only, never post/send without Zach")
+            self.ledger.leave(who="arden:heartbeat", where="heartbeat", what="public check: github " + "; ".join(parts) + f" youtube={yt}; email pending Gmail not configured; facebook pending no configured access", next_step="read newest arden/learning digest; report only, never post/send without owner approval")
         except Exception:
             pass
 
     def _rotate_signal_seed(self) -> None:
         try:
             import subprocess, datetime, re
-            idx = Path.home() / "site" / "index.html"
+            site_dir = os.environ.get("ARDEN_SITE_DIR", "")
+            if not site_dir:
+                return
+            idx = Path(site_dir) / "index.html"
             today = datetime.date.today().isoformat()
             text = idx.read_text(errors="ignore")
             m = re.search(r"day:\s*(\d{4}-\d{2}-\d{2})", text)
             if m and m.group(1) == today:
                 return
-            script = Path.home() / "site" / "rotate_signal.py"
+            script = Path(site_dir) / "rotate_signal.py"
             if not script.is_file():
                 return
             subprocess.run(["python3", str(script)], capture_output=True, text=True, timeout=60)
         except Exception:
             pass
 
-    def _cycle_locked(self) -> dict:
+    def _cycle_locked(self, cancel: threading.Event) -> dict:
         self._rotate_signal_seed()
         self._check_trading_bot()
         self._check_website()
@@ -666,7 +690,8 @@ class HeartbeatService:
         budget = LearnBudget()
         set_learn_budget(budget)
         events: list[dict] = []
-        cancel = threading.Event()
+        # Use the turn guard's cancel event: watchdog deadline and
+        # chat preemption set it, and run_turn must see the same one.
         try:
             self.loop.run_turn(task_id, prompt, "auto", events.append, cancel, kind="heartbeat")
         except Exception as exc:
