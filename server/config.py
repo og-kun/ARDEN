@@ -150,12 +150,11 @@ MAX_ROUNDS = 5
 MAX_READ_BYTES = 65536
 MAX_SEARCH_RESULTS = 100
 MAX_TOOL_OUTPUT_CHARS = 6000
-# 32B slot ctx: Arden's briefing alone is ~19k tokens, so the heavy
-# slot needs 32768. Measured RSS 43.3GB at that ctx (2026-12-31);
-# antevil's Fedora budget is set to cover it (44GB). The 7B/chat
-# slots run at 8192 (loop.py). Do not lower without trimming the
-# briefing, or every heavy turn fails upstream.
-NUM_CTX = 32768
+# 32B slot ctx 8192: loop.py now sends a relevant briefing excerpt
+# (not the whole ~19k-token briefing) + trimmed tools, so 8192 fits
+# and measured RSS is 36.9GB vs 43.3GB at 32768 (2026-12-31),
+# inside antevil's 40GB budget. 7B/chat slots also run 8192.
+NUM_CTX = 8192
 STATE_DIR_NAME = ".arden_runtime"
 DB_FILE_NAME = "arden_runtime.sqlite3"
 
